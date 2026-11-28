@@ -28,7 +28,7 @@
 <circle cx="54" cy="233" r="14" class="num a"/>
 <text x="54" y="238" class="numt" text-anchor="middle">3</text>
 <text x="80" y="229" class="t">Admin password set</text>
-<text x="80" y="247" class="d">Vercel → Environment Variables → ADMIN_PASSWORD.</text>
+<text x="80" y="247" class="d">Vercel → Environment Variables → ADMIN_PASSWORD, 16+ characters.</text>
 <rect x="28" y="266" width="470" height="50" rx="10" class="card a"/>
 <circle cx="54" cy="291" r="14" class="num a"/>
 <text x="54" y="296" class="numt" text-anchor="middle">4</text>
@@ -38,23 +38,28 @@
 <rect x="28" y="350" width="470" height="50" rx="10" class="card b"/>
 <circle cx="54" cy="375" r="14" class="num b"/>
 <text x="54" y="380" class="numt" text-anchor="middle">5</text>
-<text x="80" y="371" class="t">Take payments</text>
-<text x="80" y="389" class="d">Admin → Connections → Payments: paste your Stripe keys, then Test.</text>
+<text x="80" y="371" class="t">Lock your sign-in</text>
+<text x="80" y="389" class="d">The first time you sign in, set up two-step sign-in with an…</text>
 <rect x="28" y="408" width="470" height="50" rx="10" class="card b"/>
 <circle cx="54" cy="433" r="14" class="num b"/>
 <text x="54" y="438" class="numt" text-anchor="middle">6</text>
-<text x="80" y="429" class="t">Get emails from the site</text>
-<text x="80" y="447" class="d">Admin → Connections → Email: your mailbox and an app password,…</text>
+<text x="80" y="429" class="t">Take payments</text>
+<text x="80" y="447" class="d">Admin → Connections → Payments: paste your Stripe keys, then Test.</text>
 <rect x="28" y="466" width="470" height="50" rx="10" class="card b"/>
 <circle cx="54" cy="491" r="14" class="num b"/>
 <text x="54" y="496" class="numt" text-anchor="middle">7</text>
-<text x="80" y="487" class="t">List something for sale</text>
-<text x="80" y="505" class="d">Admin → Add a piece: a photo and a price.</text>
+<text x="80" y="487" class="t">Get emails from the site</text>
+<text x="80" y="505" class="d">Admin → Connections → Email: your mailbox and an app password,…</text>
 <rect x="28" y="524" width="470" height="50" rx="10" class="card b"/>
 <circle cx="54" cy="549" r="14" class="num b"/>
 <text x="54" y="554" class="numt" text-anchor="middle">8</text>
-<text x="80" y="545" class="t">Buy one thing yourself</text>
-<text x="80" y="563" class="d">Pay for a piece with your own card, check the email and the…</text>
+<text x="80" y="545" class="t">List something for sale</text>
+<text x="80" y="563" class="d">Admin → Add a piece: a photo and a price.</text>
+<rect x="28" y="582" width="470" height="50" rx="10" class="card b"/>
+<circle cx="54" cy="607" r="14" class="num b"/>
+<text x="54" y="612" class="numt" text-anchor="middle">9</text>
+<text x="80" y="603" class="t">Buy one thing yourself</text>
+<text x="80" y="621" class="d">Pay for a piece with your own card, check the email and the…</text>
 <rect x="534" y="92" width="358" height="713" rx="18" class="phone"/>
 <circle cx="713" cy="101" r="3" class="dot"/>
 <rect x="546" y="110" width="334" height="90" rx="7" class="band"/>

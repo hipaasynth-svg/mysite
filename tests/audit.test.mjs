@@ -3,7 +3,8 @@
 // keys, uploading a web page.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-process.env.ADMIN_PASSWORD = 'test-pw';
+process.env.ADMIN_PASSWORD = 'correct-horse-battery-staple';
+const PW = process.env.ADMIN_PASSWORD;
 process.env.STRIPE_SECRET_KEY = 'sk_test_fake';
 const blob = await import('./fake-blob.mjs');
 const M = await import('../api/_manifest.js');
@@ -15,6 +16,7 @@ const { default: studio } = await import('../api/studio.js');
 const { default: save } = await import('../api/save.js');
 const { default: upload } = await import('../api/upload.js');
 const { matchesAdminPassword } = await import('../api/_auth.js');
+const { issueSession } = await import('../api/_session.js');
 
 const from = (ip, extra = {}) => ({ 'x-forwarded-for': ip, ...extra });
 
@@ -26,38 +28,38 @@ beforeEach(async () => {
   await M.writeManifest({ ...M.EMPTY_MANIFEST, paintings: [{ id: 'p1', url: 'https://x.test/a.jpg', title: 'Fox', price: '308', status: 'sold' }], rev: 0 });
 });
 
+const signIn = (ip, password) => call(verify, { body: { password }, headers: from(ip, { 'x-admin-password': undefined }) });
+
 test('5 wrong passwords lock that address out, even with the right password', async () => {
-  for (let i = 0; i < 4; i++) {
-    const r = await call(verify, { headers: from('203.0.113.9', { 'x-admin-password': `guess${i}` }) });
+  for (let i = 0; i < 5; i++) {
+    const r = await signIn('203.0.113.9', `guess-number-${i}-xxxxxxxx`);
     assert.equal(r.code, 401);
   }
-  const fifth = await call(verify, { headers: from('203.0.113.9', { 'x-admin-password': 'guess4' }) });
-  assert.equal(fifth.code, 429);
-  assert.equal(fifth.body.locked, true);
-  const right = await call(verify, { headers: from('203.0.113.9', { 'x-admin-password': 'test-pw' }) });
+  const right = await signIn('203.0.113.9', PW);
   assert.equal(right.code, 429, 'a locked address learns nothing, even from the right password');
+  assert.equal(right.body.locked, true);
   // Every admin route shares the lock, not only sign-in.
-  const viaStudio = await call(studio, { body: { action: 'finance' }, headers: from('203.0.113.9', { 'x-admin-password': 'test-pw' }) });
+  const viaStudio = await call(studio, { body: { action: 'finance' }, headers: from('203.0.113.9', { 'x-admin-session': issueSession('owner').token }) });
   assert.equal(viaStudio.code, 401);
   // Another address (the owner at home) still gets in.
-  assert.equal((await call(verify, { headers: from('198.51.100.7', { 'x-admin-password': 'test-pw' }) })).code, 200);
+  assert.equal((await signIn('198.51.100.7', PW)).code, 200);
 });
 
-test('guessing through another route counts too', async () => {
-  for (let i = 0; i < 5; i++) await call(save, { body: { baseRev: 0 }, headers: from('203.0.113.10', { 'x-admin-password': `x${i}` }) });
-  assert.equal((await call(verify, { headers: from('203.0.113.10', { 'x-admin-password': 'test-pw' }) })).code, 429);
+test('made-up session tokens on any route count as guesses', async () => {
+  for (let i = 0; i < 5; i++) await call(save, { body: { baseRev: 0 }, headers: from('203.0.113.10', { 'x-admin-session': `s1.${'a'.repeat(20)}.${'b'.repeat(43)}${i}` }) });
+  assert.equal((await signIn('203.0.113.10', PW)).code, 429);
 });
 
-test('a right password clears earlier wrong tries', async () => {
-  for (let i = 0; i < 4; i++) await call(verify, { headers: from('203.0.113.11', { 'x-admin-password': 'typo' }) });
-  assert.equal((await call(verify, { headers: from('203.0.113.11', { 'x-admin-password': 'test-pw' }) })).code, 200);
-  for (let i = 0; i < 4; i++) await call(verify, { headers: from('203.0.113.11', { 'x-admin-password': 'typo' }) });
-  assert.equal((await call(verify, { headers: from('203.0.113.11', { 'x-admin-password': 'test-pw' }) })).code, 200);
+test('the password alone (before two-step is on) doesn’t wipe earlier wrong tries', async () => {
+  for (let i = 0; i < 4; i++) await signIn('203.0.113.11', 'typo-typo-typo-typo');
+  assert.equal((await signIn('203.0.113.11', PW)).code, 200, 'gets the setup-only session');
+  await signIn('203.0.113.11', 'typo-typo-typo-typo');
+  assert.equal((await signIn('203.0.113.11', PW)).code, 429, 'the 5th wrong try still locks');
 });
 
 test('the password check compares safely and fails closed', () => {
-  assert.equal(matchesAdminPassword('test-pw'), true);
-  assert.equal(matchesAdminPassword('test-p'), false);
+  assert.equal(matchesAdminPassword(PW), true);
+  assert.equal(matchesAdminPassword(PW.slice(0, -1)), false);
   assert.equal(matchesAdminPassword(undefined), false);
   const saved = process.env.ADMIN_PASSWORD;
   delete process.env.ADMIN_PASSWORD;

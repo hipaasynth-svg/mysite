@@ -16,12 +16,13 @@ A fresh copy opens on this same blueprint at its own web address (`/`), with eac
 
 1. **On the web**: Import the repo into Vercel and Deploy.
 2. **Storage connected**: Vercel → Storage → Create → Blob.
-3. **Admin password set**: Vercel → Environment Variables → ADMIN_PASSWORD.
+3. **Admin password set**: Vercel → Environment Variables → ADMIN_PASSWORD, 16+ characters.
 4. **Your name in the settings file**: js/config.js → site.name. Home page appears.
-5. **Take payments** (in /admin): Admin → Connections → Payments: paste your Stripe keys, then Test.
-6. **Get emails from the site** (in /admin): Admin → Connections → Email: your mailbox and an app password, then Test.
-7. **List something for sale** (in /admin): Admin → Add a piece: a photo and a price.
-8. **Buy one thing yourself** (in /admin): Pay for a piece with your own card, check the email and the Sold mark, then refund it in Stripe.
+5. **Lock your sign-in** (in /admin): The first time you sign in, set up two-step sign-in with an authenticator app on your phone, and save your 10 recovery codes.
+6. **Take payments** (in /admin): Admin → Connections → Payments: paste your Stripe keys, then Test.
+7. **Get emails from the site** (in /admin): Admin → Connections → Email: your mailbox and an app password, then Test.
+8. **List something for sale** (in /admin): Admin → Add a piece: a photo and a price.
+9. **Buy one thing yourself** (in /admin): Pay for a piece with your own card, check the email and the Sold mark, then refund it in Stripe.
 
 **What it costs to run.** About $20 a month, plus your web address, plus a fee on each card sale. No one takes a cut of your sales beyond the card fee.
 
@@ -138,6 +139,7 @@ A fresh copy opens on this same blueprint at its own web address (`/`), with eac
 | Part | What it does | Set in | While blank |
 |---|---|---|---|
 | **Blueprint** (screen) | This map, with your setup progress. Opens first until setup is done. | Automatic | — |
+| **Two-step sign-in** (sign-in) | Signing in needs your password and a 6-digit code from your phone, so a guessed password isn’t enough. Set up the first time you sign in; 10 recovery codes for a lost phone. | Automatic: `ADMIN_PASSWORD (16+ characters) in Vercel` | Set up at your first sign-in; nothing else opens until it is. |
 | **Setup** (screen) | Your details, payments, email, first piece, one real test purchase. Optional: prints, list, AI. | Automatic: `each step checked for real` | — |
 | **Connections** (screen) | One fill-in card per service with Save and Test. Changing Payments or Email takes your password again and emails you. | Admin: `Stripe, Email, Mailing list, Prints, AI` | Not connected. |
 | **Helpers** (screen) | Give someone you hire their own sign-in. They can add and edit your work; they can’t see money, records or settings, change payment links, or delete pieces. You can remove them any time and see what they did. | Admin: `Helpers` | Nobody but you can sign in. |
@@ -235,7 +237,9 @@ provider (Zoho Mail works), Printful and an AI service are optional.
 3. **Add storage for photos and records.** In Vercel, open the project →
    **Storage → Create → Blob**, and connect it to the project.
 4. **Set your admin password.** In Vercel → **Settings → Environment
-   Variables**, add `ADMIN_PASSWORD` with a long password only you know.
+   Variables**, add `ADMIN_PASSWORD` with a password of **at least 16
+   characters** only you know (a few unrelated words in a row works well;
+   shorter ones are refused).
    Also add `STUDIO_DATA_KEY` with a different long random value; it
    encrypts your records. Keep both somewhere safe, because losing
    `STUDIO_DATA_KEY` means losing your saved records. Then **Redeploy**.
@@ -244,11 +248,41 @@ provider (Zoho Mail works), Printful and an AI service are optional.
    FILL IN). Everything else can wait. Click **Commit changes**. Once
    `site.name` is filled in, your address shows your home page instead of
    the blueprint (the map stays at `/blueprint` and in the admin).
-6. **Open `/admin`** on your new site, sign in, and follow **Setup**.
+6. **Open `/admin`** on your new site and sign in with your password. The
+   first time, it asks you to **turn on two-step sign-in**: we email you a
+   setup code, you scan a QR code with an authenticator app on your phone
+   (Google Authenticator, Microsoft Authenticator, 1Password…), and you save
+   10 recovery codes. From then on, signing in takes your password and the
+   6-digit code from the app. Then follow **Setup**.
    It takes you through your details, payments, email, your first piece,
    and one real test purchase (which you refund).
 7. **Your own web address (optional).** In Vercel → **Settings → Domains**,
    add the domain you own, then put it in `site.url` in `js/config.js`.
+
+## Signing in, and getting back in
+
+Signing in takes your password **and** the 6-digit code from the
+authenticator app on your phone. Nobody else can get in with only your
+password.
+
+- **New phone, or lost it?** Sign in with your password and type one of
+  your 10 **recovery codes** in the code box instead of the app's code.
+  Each recovery code works once. Then set up the app on your new phone (see
+  the next point) and you'll get 10 new codes.
+- **Lost the phone *and* the recovery codes?** In Vercel → **Settings →
+  Environment Variables**, add `RESET_2FA` with the value `1` and
+  **Redeploy**. Sign in with your password: you'll be asked to set up the
+  app again, with a new setup code emailed to the address in `js/config.js`.
+  Then **delete `RESET_2FA`** and Redeploy (the admin shows a red warning
+  until you do).
+- **Email not working, so no setup code arrives?** In Vercel, add
+  `TOTP_SETUP_CODE` with 8 or more digits you choose, Redeploy, and type
+  that as the setup code. Delete it again afterwards.
+- **Worried someone else is signed in?** In the admin, choose **Sign out
+  everywhere**. Changing `ADMIN_PASSWORD` in Vercel (and Redeploying) also
+  signs everyone out.
+- **Too many wrong tries** pause sign-in for 15 minutes. Wait, then try
+  again.
 
 ## Changing things later
 

@@ -3,28 +3,58 @@
 // lives in the codebase. Every write route (upload, save) requires it; the
 // read route (gallery) is public since visitors need it to see photos.
 //
-// isAuthorized() is the OWNER only, and stays the default for every route.
-// whoIs() also recognises a helper's sign-in key (api/_helpers.js); a route
-// lets a helper in only where it calls whoIs() on purpose.
+// The OWNER signs in at api/verify.js with the password AND a two-step code
+// (api/_twofactor.js) and gets a signed session (api/_session.js). Every
+// other route accepts the owner ONLY through that session, sent as
+// `x-admin-session`; the raw password is never accepted outside sign-in.
+// A helper (api/_helpers.js) still sends their key as `x-admin-password`.
 import crypto from 'node:crypto';
 import { helperForKey, looksLikeHelperKey } from './_helpers.js';
 import { lockedFor, recordFailure, clearFailures } from './_lockout.js';
+import { readSession } from './_session.js';
+import { sessionEpoch } from './_twofactor.js';
 
 /**
- * { role: 'owner' } | { role: 'helper', id, name, prices } | null.
+ * { role: 'owner', sid } | { role: 'helper', id, name, prices } | null.
  * Every route that lets someone in goes through here, so the lockout
- * (api/_lockout.js) covers them all: 5 wrong tries from one address and it
- * is refused for 15 minutes, whatever it sends.
+ * (api/_lockout.js) covers them all.
  */
 export async function whoIs(req) {
-  const provided = req.headers && req.headers['x-admin-password'];
-  if (typeof provided !== 'string' || !provided) return null;
+  const h = req.headers || {};
+  const token = h['x-admin-session'];
+  if (typeof token === 'string' && token) {
+    if (await lockedFor(req)) return null;
+    const s = readSession(token);
+    if (!s.ok) {
+      if (s.forged) await recordFailure(req); // a made-up token is a guess
+      return null;
+    }
+    // Only a full owner session; an 'enroll' session can only set up
+    // two-step sign-in (api/verify.js).
+    if (s.payload.r !== 'owner') return null;
+    if (s.payload.iat < await sessionEpoch()) return null; // signed out everywhere
+    return { role: 'owner', sid: s.payload.sid };
+  }
+  const provided = h['x-admin-password'];
+  // The raw admin password is NOT accepted here (only at sign-in); an old
+  // browser tab still sending it just gets "signed out", not a lockout.
+  if (!looksLikeHelperKey(provided)) return null;
   if (await lockedFor(req)) return null;
-  if (isAuthorized(req)) { await clearFailures(req); return { role: 'owner' }; }
-  const helper = looksLikeHelperKey(provided) ? await helperForKey(provided) : null;
+  const helper = await helperForKey(provided);
   if (helper) { await clearFailures(req); return helper; }
   await recordFailure(req);
   return null;
+}
+
+/** The setup-only session a correct password gets before two-step is on. */
+export function enrolmentSession(req) {
+  const s = readSession(req.headers && req.headers['x-admin-session']);
+  return s.ok && s.payload.r === 'enroll' ? s.payload : null;
+}
+
+export const MIN_PASSWORD_LENGTH = 16;
+export function passwordTooShort() {
+  return String(process.env.ADMIN_PASSWORD || '').length < MIN_PASSWORD_LENGTH;
 }
 
 /** True only for the owner who signed in through whoIs(). */
@@ -42,11 +72,6 @@ export function matchesAdminPassword(provided) {
   return crypto.timingSafeEqual(a, b);
 }
 
-// The bare password comparison, with no lockout. Routes use whoIs() or
-// isOwner() instead; this is for code that already went through them.
-export function isAuthorized(req) {
-  return matchesAdminPassword(req.headers && req.headers['x-admin-password']);
-}
 
 // A second, narrow key for changing prices without the admin password:
 // `Authorization: Bearer <ADMIN_API_TOKEN>`. It exists so an assistant (or a

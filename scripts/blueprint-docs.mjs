@@ -18,7 +18,7 @@ const SOURCE = { cfg: 'Settings file', adm: 'Admin', auto: 'Automatic' };
 export const START = [
   ['On the web', 'Import the repo into Vercel and Deploy.'],
   ['Storage connected', 'Vercel → Storage → Create → Blob.'],
-  ['Admin password set', 'Vercel → Environment Variables → ADMIN_PASSWORD.'],
+  ['Admin password set', 'Vercel → Environment Variables → ADMIN_PASSWORD, 16+ characters.'],
   ['Your name in the settings file', 'js/config.js → site.name. Home page appears.'],
 ];
 

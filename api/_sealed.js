@@ -6,7 +6,7 @@
 // STUDIO_DATA_KEY is added later, files saved under the admin password are
 // moved over the first time they're read.
 import crypto from 'node:crypto';
-import { head, put, BlobNotFoundError } from '@vercel/blob';
+import { head, put, BlobNotFoundError, BlobPreconditionFailedError } from '@vercel/blob';
 import { IS_PREVIEW } from './_manifest.js';
 
 const env = (k) => (process.env[k] || '').trim();
@@ -68,4 +68,44 @@ export async function writeSealed(name, obj) {
     access: 'public', contentType: 'application/octet-stream',
     addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60,
   });
+}
+
+/**
+ * Read, change and write a sealed file without losing a change made at the
+ * same moment by another request: the write only lands if the file is still
+ * the version that was read (its ETag), otherwise it reads again and retries
+ * (the same pattern as updateManifest in _manifest.js).
+ *   mutate(current) returns the new object, or undefined to write nothing.
+ * Returns what was written (or the current object when nothing was).
+ */
+export async function updateSealed(name, mutate, { tries = 4 } = {}) {
+  const kp = keyAndPath(name);
+  for (let i = 0; i < tries; i += 1) {
+    let etag = null;
+    let current = null;
+    try {
+      etag = (await head(kp.path)).etag;
+    } catch (err) {
+      if (!(err instanceof BlobNotFoundError)) throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+    }
+    current = etag ? await readAt(kp) : await readSealed(name);
+    const next = await mutate(current ? JSON.parse(JSON.stringify(current)) : null);
+    if (next === undefined) return current;
+    try {
+      // An existing file: only if it's still the version read (ifMatch).
+      // A new file: only if nobody created it meanwhile (no overwrite), so
+      // simultaneous first writes can't erase each other either.
+      await put(kp.path, encrypt(next, kp.key), {
+        access: 'public', contentType: 'application/octet-stream',
+        addRandomSuffix: false, cacheControlMaxAge: 60,
+        ...(etag ? { allowOverwrite: true, ifMatch: etag } : { allowOverwrite: false }),
+      });
+      return next;
+    } catch (err) {
+      const raced = err instanceof BlobPreconditionFailedError || (!etag && /exist/i.test(String((err && err.message) || '')));
+      if (!raced || i === tries - 1) throw err;
+      await new Promise((r) => setTimeout(r, 10 + Math.floor(Math.random() * 40)));
+    }
+  }
+  return null;
 }

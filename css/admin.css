@@ -688,3 +688,15 @@
 .helper-can ul { margin: .3rem 0 0; padding-left: 1.1rem; }
 .helper-log { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .3rem; font-size: .9rem; }
 .helper-log time { color: var(--cream-dim, #c9c1b3); margin-right: .5rem; }
+
+/* Sign-in and two-step setup. */
+.admin-gate-label { display: block; text-align: left; font-size: .85rem; margin: .6rem 0 .25rem; }
+.admin-gate-label input { display: block; width: 100%; margin-top: .25rem; box-sizing: border-box; }
+.admin-gate-hint { display: block; text-align: left; font-size: .8rem; opacity: .8; margin: .3rem 0 .8rem; }
+.tfa-card { max-width: 520px; text-align: left; }
+.tfa-step { margin-top: 1.2rem; }
+.tfa-step h2 { font-size: 1.05rem; margin: 0 0 .4rem; }
+.tfa-qr { width: 200px; height: 200px; display: block; margin: .8rem 0; }
+.tfa-key code { font-size: .95rem; letter-spacing: .04em; word-break: break-all; }
+.tfa-codes { columns: 2; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; padding-left: 1.4rem; margin: 1rem 0; }
+#logout-all-btn { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; }

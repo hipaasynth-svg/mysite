@@ -1,6 +1,24 @@
 (() => {
   const cfg = window.SITE_CONFIG;
-  const PASSWORD_KEY = 'cc_admin_password';
+  // The browser keeps only a signed session (from sign-in, api/verify.js),
+  // never the admin password. A helper keeps their own key.
+  const SESSION_KEY = 'cc_admin_session';
+  const HELPER_KEY = 'cc_helper_key';
+  const store = {
+    get(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* private mode */ } },
+    clear() { try { [SESSION_KEY, HELPER_KEY, 'cc_admin_password'].forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ } },
+  };
+  // Every admin screen sends this with its requests.
+  window.studioAuthHeaders = (extra) => {
+    const h = Object.assign({}, extra || {});
+    const token = store.get(SESSION_KEY);
+    const helper = store.get(HELPER_KEY);
+    if (token) h['x-admin-session'] = token;
+    else if (helper) h['x-admin-password'] = helper;
+    return h;
+  };
+  window.studioSignIn = { store, SESSION_KEY, HELPER_KEY };
   const newId = () => `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
   const state = {
@@ -39,7 +57,7 @@
   }
 
   function authHeaders() {
-    return { 'x-admin-password': sessionStorage.getItem(PASSWORD_KEY) || '' };
+    return window.studioAuthHeaders();
   }
 
   /* ---------------- Image compression ---------------- */
@@ -1286,6 +1304,8 @@
     role = info && info.role === 'helper' ? info : { role: 'owner' };
     window.STUDIO_ROLE = role;
     document.documentElement.dataset.role = role.role;
+    const all = document.getElementById('logout-all-btn');
+    if (all) all.hidden = isHelper();
     if (!isHelper()) return;
     document.querySelectorAll('#admin-dashboard section.admin-section').forEach((sec) => {
       if (!HELPER_SECTIONS.test(sec.id)) sec.remove();
@@ -1318,7 +1338,29 @@
     if (!isHelper()) initFinance();
   }
 
-  /* ---------------- Password gate ---------------- */
+  /* ---------------- Sign-in ---------------- */
+  // Password + the 6-digit code from the authenticator app (or a recovery
+  // code). Before two-step sign-in is set up, the password alone opens only
+  // the setup screen (js/admin-2fa.js).
+  async function verify(body) {
+    const res = await fetch('/api/verify', {
+      method: 'POST',
+      headers: window.studioAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  }
+
+  async function enter(data) {
+    if (data.role === 'enroll') {
+      document.getElementById('admin-gate').hidden = true;
+      if (window.StudioTwoFactor) window.StudioTwoFactor.start();
+      return;
+    }
+    await showDashboard(data);
+  }
+
   function initGate() {
     const form = document.getElementById('gate-form');
     const status = document.getElementById('gate-status');
@@ -1326,49 +1368,54 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const password = document.getElementById('gate-password').value;
+      const code = document.getElementById('gate-code').value.trim();
       status.textContent = 'Checking…';
+      store.clear();
       try {
-        const res = await fetch('/api/verify', {
-          method: 'POST',
-          headers: { 'x-admin-password': password },
-        });
-        if (res.status === 429) {
-          const d = await res.json().catch(() => ({}));
-          status.textContent = `Too many wrong tries. Sign-in is paused for about ${d.minutes || 15} minutes.`;
-          return;
-        }
-        if (!res.ok) throw new Error('Wrong password');
-        const info = await res.json().catch(() => ({}));
-        sessionStorage.setItem(PASSWORD_KEY, password);
+        const { res, data } = await verify({ password, code });
+        if (!res.ok) { status.textContent = data.error || 'That password or code isn’t right.'; return; }
+        if (data.role === 'helper') store.set(HELPER_KEY, password);
+        else if (data.token) store.set(SESSION_KEY, data.token);
         status.textContent = '';
-        await showDashboard(info);
+        document.getElementById('gate-password').value = '';
+        document.getElementById('gate-code').value = '';
+        if (data.recoveryLeft !== undefined) {
+          window.alert(`You used a recovery code. ${data.recoveryLeft} left. If you lost your phone, set up your app again: in Vercel add RESET_2FA = 1, Redeploy and sign in.`);
+        }
+        await enter(data);
       } catch {
-        status.textContent = 'Incorrect password. Please try again.';
+        status.textContent = 'Couldn’t reach the site. Check your connection and try again.';
       }
     });
 
     document.getElementById('logout-btn').addEventListener('click', () => {
-      sessionStorage.removeItem(PASSWORD_KEY);
+      store.clear();
       window.location.reload();
     });
+    const everywhere = document.getElementById('logout-all-btn');
+    if (everywhere) {
+      everywhere.addEventListener('click', async () => {
+        if (!window.confirm('Sign out on every phone and computer, including this one?')) return;
+        await verify({ action: 'signout-everywhere' }).catch(() => null);
+        store.clear();
+        window.location.reload();
+      });
+    }
   }
 
   /* ---------------- Init ---------------- */
   document.addEventListener('DOMContentLoaded', async () => {
     initGate();
-    // If a password is already stashed in this tab's session, skip the gate.
-    const stashed = sessionStorage.getItem(PASSWORD_KEY);
-    if (stashed) {
+    try { sessionStorage.removeItem('cc_admin_password'); } catch (e) { /* the old way kept the password; never again */ }
+    // A session (or helper key) already in this tab skips the sign-in form.
+    if (store.get(SESSION_KEY) || store.get(HELPER_KEY)) {
       try {
-        const res = await fetch('/api/verify', { method: 'POST', headers: { 'x-admin-password': stashed } });
-        if (res.ok) {
-          await showDashboard(await res.json().catch(() => ({})));
-          return;
-        }
+        const { res, data } = await verify({ action: 'check' });
+        if (res.ok) { await enter(data); return; }
       } catch {
-        // fall through to showing the gate
+        // fall through to the sign-in form
       }
-      sessionStorage.removeItem(PASSWORD_KEY);
+      store.clear();
     }
   });
 })();

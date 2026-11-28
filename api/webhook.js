@@ -21,7 +21,7 @@ import Stripe from 'stripe';
 import { readManifestExact, updateManifest } from './_manifest.js';
 import { stampGift } from './_gift.js';
 import { loadConfig, siteInfo } from './_config.js';
-import { SITE_TAG, fulfillPrint, notifyStudio } from './_prints.js';
+import { SITE_TAG, fulfillPrint, notifyStudio, removePurchaseCopy } from './_prints.js';
 import { getSetting } from './_settings.js';
 
 // Stripe signature verification needs the exact raw bytes. This route used to
@@ -226,6 +226,22 @@ export async function handler(req, res) {
   }
 
   try {
+    // A refund or a dispute on a paid download: delete the buyer's copy now,
+    // so a shared copy stops working (the receipt link already refuses a
+    // refunded or disputed payment, api/checkout.js).
+    if (event.type === 'charge.refunded' || event.type === 'charge.dispute.created') {
+      const obj = event.data.object || {};
+      const pi = typeof obj.payment_intent === 'string' ? obj.payment_intent : (obj.payment_intent && obj.payment_intent.id);
+      let removed = 0;
+      if (pi) {
+        const { data } = await stripe.checkout.sessions.list({ payment_intent: pi, limit: 1 });
+        const s = data && data[0];
+        const md = (s && s.metadata) || {};
+        if (s && md.site === SITE_TAG && md.kind === 'download') removed = await removePurchaseCopy(s.id);
+      }
+      res.status(200).json({ received: true, downloadCopiesRemoved: removed });
+      return;
+    }
     if (event.type === 'checkout.session.completed'
       || event.type === 'checkout.session.async_payment_succeeded') {
       const session = event.data.object;

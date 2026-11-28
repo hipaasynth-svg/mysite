@@ -1,10 +1,44 @@
-// Lets the admin page check a password before showing the dashboard,
-// without exposing whether ADMIN_PASSWORD is set at all to the public.
-// Says who signed in: the owner, or a helper (api/_helpers.js) and what
-// they're allowed to change, so the page shows them only their screens.
-import { whoIs } from './_auth.js';
-import { lockedFor } from './_lockout.js';
-import { logHelper } from './_helpers.js';
+// Sign-in, the ONE place the admin password is accepted. POST, JSON body:
+//
+//   { password, code }            sign in
+//     → owner:  { ok, role: 'owner', token }  (12-hour session, api/_session.js)
+//     → before two-step sign-in is set up: { ok, role: 'enroll', token }, a
+//       30-minute session that can only set it up
+//     → a helper's key as the password: { ok, role: 'helper', name, prices }
+//   { action: 'enroll-start' }    (enroll session) a secret to scan, and an
+//                                 8-digit setup code emailed to the owner
+//   { action: 'enroll-finish', setupCode, code }  (enroll session) turn it on;
+//                                 returns 10 recovery codes, shown once
+//   { action: 'check' }           which session this browser holds
+//   { action: 'signout-everywhere' }  (owner) end every session on every device
+//
+// Every wrong password, two-step code, recovery code or setup code counts
+// toward the lockout (api/_lockout.js). The answer never says which part was
+// wrong.
+import { whoIs, enrolmentSession, matchesAdminPassword, passwordTooShort, MIN_PASSWORD_LENGTH } from './_auth.js';
+import { lockedFor, recordFailure, clearFailures, ipOf } from './_lockout.js';
+import { logHelper, helperForKey, looksLikeHelperKey } from './_helpers.js';
+import { issueSession } from './_session.js';
+import { readState, isEnrolled, checkSecondStep, startEnrolment, finishEnrolment, signOutEverywhere } from './_twofactor.js';
+import { sendToStudio } from './_email.js';
+import { siteInfo } from './_config.js';
+
+const WRONG = 'That password or code isn’t right.';
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+async function tellOwner(subject, what, req) {
+  return sendToStudio(subject, {
+    What_happened: what,
+    When: new Date().toISOString(),
+    From_address: ipOf(req),
+    If_this_wasnt_you: 'Change ADMIN_PASSWORD in Vercel (Settings → Environment Variables), Redeploy, and sign in again.',
+  }, { toOwner: true, ownerOnly: true }).catch(() => false);
+}
+
+const maskEmail = (e) => {
+  const [u, d] = String(e || '').split('@');
+  return u && d ? `${u.slice(0, 2)}${'•'.repeat(Math.max(1, u.length - 2))}@${d}` : '';
+};
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -12,20 +46,116 @@ export default async function handler(req, res) {
     return;
   }
   res.setHeader('Cache-Control', 'private, no-store');
-  const who = await whoIs(req);
-  if (!who) {
-    const left = await lockedFor(req);
-    if (left) {
-      res.status(429).json({ ok: false, locked: true, minutes: Math.ceil(left / 60000) });
-      return;
-    }
+  const body = req.body || {};
+  const action = str(body.action, 40) || 'signin';
+
+  const locked = await lockedFor(req);
+  if (locked) {
+    const minutes = Math.ceil(locked / 60000);
+    res.status(429).json({ ok: false, locked: true, minutes, error: `Too many wrong tries. Sign-in is paused for about ${minutes} minutes.` });
+    return;
+  }
+
+  if (action === 'check') {
+    const who = await whoIs(req);
+    if (who && who.role === 'owner') { res.status(200).json({ ok: true, role: 'owner' }); return; }
+    if (who && who.role === 'helper') { res.status(200).json({ ok: true, role: 'helper', name: who.name, prices: who.prices }); return; }
+    if (enrolmentSession(req)) { res.status(200).json({ ok: true, role: 'enroll' }); return; }
     res.status(401).json({ ok: false });
     return;
   }
-  if (who.role === 'helper') {
-    await logHelper(who, 'Signed in', { signIn: true });
-    res.status(200).json({ ok: true, role: 'helper', name: who.name, prices: who.prices });
+
+  if (action === 'signout-everywhere') {
+    const who = await whoIs(req);
+    if (!who || who.role !== 'owner') { res.status(401).json({ ok: false }); return; }
+    await signOutEverywhere();
+    res.status(200).json({ ok: true });
     return;
   }
-  res.status(200).json({ ok: true, role: 'owner' });
+
+  if (action === 'enroll-start' || action === 'enroll-finish') {
+    if (!enrolmentSession(req)) { res.status(401).json({ ok: false, error: 'Your sign-in ran out. Sign in again with your password.' }); return; }
+    const site = siteInfo();
+    if (action === 'enroll-start') {
+      const r = await startEnrolment({ issuer: site.name || 'My site', account: site.email || 'owner' });
+      let emailed = false;
+      if (r.codeIsNew && site.email) {
+        emailed = await sendToStudio('Your setup code for two-step sign-in', {
+          Setup_code: r.code,
+          Works_for: '15 minutes',
+          Where: 'Type it on your site’s admin page, under “Turn on two-step sign-in”.',
+          If_this_wasnt_you: 'Someone has your admin password. Change ADMIN_PASSWORD in Vercel now and Redeploy.',
+        }, { toOwner: true, ownerOnly: true }).catch(() => false);
+      }
+      res.status(200).json({
+        ok: true, secret: r.secret, uri: r.uri,
+        emailedTo: site.email && (emailed || !r.codeIsNew) ? maskEmail(site.email) : '',
+        envCode: Boolean(String(process.env.TOTP_SETUP_CODE || '').trim()),
+      });
+      return;
+    }
+    const r = await finishEnrolment(str(body.setupCode, 64), str(body.code, 20));
+    if (!r.ok) {
+      await recordFailure(req);
+      const msg = r.why === 'setup' ? 'That setup code isn’t right, or it has run out. Check the newest email, or start again for a new code.'
+        : r.why === 'app' ? 'That 6-digit code from the app didn’t match. Wait for the next one and type it quickly.'
+          : 'This setup took too long. Start again.';
+      res.status(400).json({ ok: false, why: r.why, error: msg });
+      return;
+    }
+    await clearFailures(req);
+    await tellOwner('Two-step sign-in is now on for your site', 'Two-step sign-in was turned on. From now on, signing in needs your password and a code from your authenticator app.', req);
+    const s = issueSession('owner');
+    res.status(200).json({ ok: true, role: 'owner', token: s.token, recoveryCodes: r.recoveryCodes });
+    return;
+  }
+
+  // ---- sign in
+  const password = str(body.password, 500) || str(req.headers && req.headers['x-admin-password'], 500);
+  if (!password) { res.status(401).json({ ok: false, error: WRONG }); return; }
+
+  // A helper's key goes in the password box.
+  if (looksLikeHelperKey(password)) {
+    const helper = await helperForKey(password);
+    if (!helper) { await recordFailure(req); res.status(401).json({ ok: false, error: WRONG }); return; }
+    await clearFailures(req);
+    await logHelper(helper, 'Signed in', { signIn: true });
+    res.status(200).json({ ok: true, role: 'helper', name: helper.name, prices: helper.prices });
+    return;
+  }
+
+  if (!process.env.ADMIN_PASSWORD) { res.status(401).json({ ok: false, error: WRONG }); return; }
+  if (passwordTooShort()) {
+    res.status(403).json({
+      ok: false, weakPassword: true,
+      error: `Your admin password is too short to keep the site safe. In Vercel, open Settings → Environment Variables, change ADMIN_PASSWORD to at least ${MIN_PASSWORD_LENGTH} characters (a few unrelated words in a row works well), then Redeploy and sign in with the new one.`,
+    });
+    return;
+  }
+  if (!matchesAdminPassword(password)) {
+    await recordFailure(req);
+    res.status(401).json({ ok: false, error: WRONG });
+    return;
+  }
+
+  const state = await readState();
+  if (!isEnrolled(state)) {
+    // Right password, no two-step yet: a session that can ONLY set it up.
+    const s = issueSession('enroll');
+    res.status(200).json({ ok: true, role: 'enroll', token: s.token });
+    return;
+  }
+
+  const step = await checkSecondStep(str(body.code, 40));
+  if (!step.ok) {
+    await recordFailure(req);
+    res.status(401).json({ ok: false, needCode: true, error: WRONG });
+    return;
+  }
+  await clearFailures(req);
+  if (step.via === 'recovery') {
+    await tellOwner('A recovery code was used to sign in', `Someone signed in to your site with one of your recovery codes. ${step.left} left. If you've lost your phone, set up the app again from the Setup screen.`, req);
+  }
+  const s = issueSession('owner');
+  res.status(200).json({ ok: true, role: 'owner', token: s.token, ...(step.via === 'recovery' ? { recoveryLeft: step.left } : {}) });
 }

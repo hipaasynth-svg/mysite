@@ -8,11 +8,19 @@ export default class Stripe {
   constructor(key) { this.key = key; }
   get checkout() {
     return { sessions: {
-      list: async (args) => { calls.push(['sessions.list', args]); return { data: state.open }; },
+      list: async (args) => {
+        calls.push(['sessions.list', args]);
+        if (args && args.payment_intent) return { data: Object.values(state.sessions).filter((s) => s.payment_intent && s.payment_intent.id === args.payment_intent) };
+        return { data: state.open };
+      },
       create: async (args) => { calls.push(['sessions.create', args]); return { id: 'cs_test_fake', url: 'https://checkout.stripe.test/fake' }; },
       expire: async (id) => { calls.push(['sessions.expire', id]); return {}; },
       retrieve: async (id) => { calls.push(['sessions.retrieve', id]); const s = state.sessions[id]; if (!s) throw new Error('No such checkout.session'); return s; },
     } };
+  }
+  get webhooks() {
+    // Signature checking is Stripe's code; here any event is taken as signed.
+    return { constructEvent: (raw) => JSON.parse(Buffer.from(raw).toString('utf8')) };
   }
   get paymentIntents() {
     return {

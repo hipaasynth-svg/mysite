@@ -42,7 +42,7 @@
       box.appendChild(el('p', 'bp-lead', 'This page is the first thing a new copy of the site shows. It stays here until you give the site a name, then this address becomes your home page. Each line below is checked live.'));
       steps.push({ done: start.live, title: 'On the web', how: 'Done: you’re looking at it.' });
       steps.push({ done: start.storage, title: 'Storage connected', how: 'In Vercel: Storage → Create → Blob, and connect it to this project. Photos and listings are kept there.' });
-      steps.push({ done: start.password, title: 'Admin password set', how: 'In Vercel: Settings → Environment Variables → ADMIN_PASSWORD, a long password only you know. Then Redeploy. Until then /admin refuses every password.' });
+      steps.push({ done: start.password, title: 'Admin password set', how: 'In Vercel: Settings → Environment Variables → ADMIN_PASSWORD, at least 16 characters only you know (a few unrelated words in a row works well). Then Redeploy. Until then /admin refuses every password.' });
       steps.push({ done: false, title: 'Your name in the settings file', how: 'In js/config.js, fill in site.name (and the rest of the site and contact blocks), then commit. This page turns into your home page.' });
     } else {
       box.appendChild(el('p', 'bp-lead', 'From an empty slate to selling, in order. The admin checks each step for real.'));

@@ -27,12 +27,19 @@
   <div class="admin-gate" id="admin-gate">
     <form class="admin-gate-card" id="gate-form">
       <h1>Studio Admin</h1>
-      <p>Enter the admin password to continue.</p>
+      <p>Enter your admin password and the 6-digit code from your authenticator app.</p>
+      <label class="admin-gate-label" for="gate-password">Password</label>
       <input type="password" id="gate-password" autocomplete="current-password" placeholder="Password" required />
+      <label class="admin-gate-label" for="gate-code">6-digit code</label>
+      <input type="text" id="gate-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="11" />
+      <small class="admin-gate-hint">From your authenticator app, or one of your recovery codes. Leave it empty the very first time, before you have set it up.</small>
       <button type="submit" class="btn btn-primary">Enter</button>
       <p class="admin-gate-status" id="gate-status" role="status" aria-live="polite"></p>
     </form>
   </div>
+
+  <!-- ============ TWO-STEP SIGN-IN SETUP (js/admin-2fa.js) ============ -->
+  <div class="admin-gate" id="admin-2fa" hidden></div>
 
   <!-- ============ DASHBOARD ============ -->
   <div class="admin-dashboard" id="admin-dashboard" hidden>
@@ -41,6 +48,7 @@
       <div class="admin-header-actions">
         <a href="/" class="admin-link">View site</a>
         <button type="button" class="btn btn-secondary" id="logout-btn">Log out</button>
+        <button type="button" class="admin-link" id="logout-all-btn">Sign out everywhere</button>
       </div>
     </header>
 
@@ -185,7 +193,9 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/vendor/qrcode.js"></script>
   <script src="js/admin.js"></script>
+  <script src="js/admin-2fa.js"></script>
   <script src="js/admin-ops.js"></script>
   <script src="js/admin-connections.js"></script>
   <script src="js/admin-budget.js"></script>

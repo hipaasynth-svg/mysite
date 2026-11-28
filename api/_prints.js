@@ -90,9 +90,18 @@ export const DOWNLOAD_PREFIX = 'downloads/';
 export const DOWNLOAD_COPY_DAYS = 7;
 const copySecret = () => process.env.STUDIO_DATA_KEY || process.env.ADMIN_PASSWORD || process.env.STRIPE_SECRET_KEY || 'downloads';
 
+const copyTag = (sessionId) => crypto.createHmac('sha256', copySecret()).update(`download:${sessionId}`).digest('hex').slice(0, 48);
+
+/** Delete a purchase's copy now (on a refund or a dispute, api/webhook.js). */
+export async function removePurchaseCopy(sessionId) {
+  const { blobs } = await list({ prefix: `${DOWNLOAD_PREFIX}${copyTag(sessionId)}`, limit: 10 });
+  if (blobs.length) await del(blobs.map((b) => b.url));
+  return blobs.length;
+}
+
 export async function purchaseCopy(sessionId, master) {
   const ext = (String(master.pathname || master.url).match(/\.(jpe?g|png)(?:$|\?)/i) || [, 'jpg'])[1].toLowerCase();
-  const tag = crypto.createHmac('sha256', copySecret()).update(`download:${sessionId}`).digest('hex').slice(0, 48);
+  const tag = copyTag(sessionId);
   const path = `${DOWNLOAD_PREFIX}${tag}.${ext}`;
   try {
     const found = await head(path);

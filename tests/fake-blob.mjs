@@ -21,6 +21,8 @@ export async function head(path) {
 }
 export async function put(path, body, opts = {}) {
   const cur = store.get(path);
+  // Like the real store: allowOverwrite false refuses a path that exists.
+  if (opts.allowOverwrite === false && cur) throw new BlobError('This blob already exists, use `allowOverwrite: true` if you want to overwrite it.');
   if (opts.ifMatch) {
     if (faults.putConflicts > 0) { faults.putConflicts -= 1; throw new BlobPreconditionFailedError(); }
     if (!cur || cur.etag !== opts.ifMatch) throw new BlobPreconditionFailedError();

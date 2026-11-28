@@ -8,7 +8,7 @@
 // can't be read, the form still works: a storage hiccup must never turn real
 // customers away.
 import crypto from 'node:crypto';
-import { readSealed, writeSealed } from './_sealed.js';
+import { updateSealed } from './_sealed.js';
 
 const ipOf = (req) => {
   const h = (req && req.headers) || {};
@@ -20,20 +20,26 @@ const ipOf = (req) => {
  *   perIp per perIpMs (one address), and total per totalMs (everyone).
  */
 export async function allow(req, bucket, { perIp = 5, perIpMs = 3600e3, total = 100, totalMs = 86400e3 } = {}) {
-  const file = `rate-${bucket}`;
-  let data;
-  try { data = (await readSealed(file)) || {}; } catch { return true; }
-  const now = Date.now();
-  const ips = data.ips || {};
-  for (const k of Object.keys(ips)) if (now - ips[k].first > perIpMs) delete ips[k];
-  let all = data.total;
-  if (!all || now - all.first > totalMs) all = { n: 0, first: now };
   const k = crypto.createHash('sha256').update(`${bucket}:${ipOf(req)}`).digest('hex').slice(0, 32);
-  const mine = ips[k] || { n: 0, first: now };
-  if (mine.n >= perIp || all.n >= total) return false;
-  mine.n += 1;
-  all.n += 1;
-  ips[k] = mine;
-  try { await writeSealed(file, { ips, total: all }); } catch { /* best effort */ }
-  return true;
+  let ok = true;
+  try {
+    // Conditional write (updateSealed): requests at the same moment are all
+    // counted, none can be lost to another's write.
+    await updateSealed(`rate-${bucket}`, (data) => {
+      data = data || {};
+      ok = true;
+      const now = Date.now();
+      const ips = data.ips || {};
+      for (const key of Object.keys(ips)) if (now - ips[key].first > perIpMs) delete ips[key];
+      let all = data.total;
+      if (!all || now - all.first > totalMs) all = { n: 0, first: now };
+      const mine = ips[k] || { n: 0, first: now };
+      if (mine.n >= perIp || all.n >= total) { ok = false; return undefined; }
+      mine.n += 1;
+      all.n += 1;
+      ips[k] = mine;
+      return { ips, total: all };
+    }, { tries: 6 });
+  } catch { return true; }
+  return ok;
 }

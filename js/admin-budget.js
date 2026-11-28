@@ -10,9 +10,8 @@
   if (!dashboard) return;
 
   function authHeaders() {
-    var pw = '';
-    try { pw = sessionStorage.getItem('cc_admin_password') || ''; } catch (e) { /* private mode */ }
-    return { 'Content-Type': 'application/json', 'x-admin-password': pw };
+    // The signed session from sign-in (js/admin.js), never the password.
+    return window.studioAuthHeaders({ 'Content-Type': 'application/json' });
   }
   function el(tag, cls, text) {
     var e = document.createElement(tag);

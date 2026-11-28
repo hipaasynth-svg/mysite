@@ -24,7 +24,8 @@ export function startStatus() {
     named: false,
     live: true, // this page answered, so the site is on the web
     storage: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
-    password: Boolean(process.env.ADMIN_PASSWORD),
+    // Set, and long enough for sign-in to accept it (16+ characters).
+    password: String(process.env.ADMIN_PASSWORD || '').length >= 16,
   };
 }
 

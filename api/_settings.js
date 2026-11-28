@@ -25,7 +25,7 @@ export const CONNECTIONS = [
     steps: [
       'Sign in at dashboard.stripe.com and make sure “Test mode” is OFF.',
       'Developers → API keys → Secret key → Reveal, and copy it (starts with sk_live_).',
-      `Developers → Webhooks → Add endpoint. Endpoint URL: ${SITE}/api/webhook. Events: checkout.session.completed and checkout.session.async_payment_succeeded. Save, then copy its Signing secret (starts with whsec_).`,
+      `Developers → Webhooks → Add endpoint. Endpoint URL: ${SITE}/api/webhook. Events: checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded and charge.dispute.created. Save, then copy its Signing secret (starts with whsec_).`,
     ],
     fields: [
       { key: 'STRIPE_SECRET_KEY', label: 'Secret key', secret: true, placeholder: 'sk_live_…', pattern: '^(sk|rk)_(live|test)_' },

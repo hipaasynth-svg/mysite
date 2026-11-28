@@ -441,7 +441,20 @@ export async function setupStatus(known = {}) {
   if (!String((cfg.site || {}).name || '').trim()) need.push('site.name (your business name)');
   if (!/^https:\/\//.test(String((cfg.site || {}).url || ''))) need.push('site.url (your web address, starting https://)');
   if (!/@/.test(String((cfg.contact || {}).email || ''))) need.push('contact.email (where customers write to you)');
+  const tooShort = String(process.env.ADMIN_PASSWORD || '').length < 16;
+  let twoStep = false;
+  try { const { readState, isEnrolled } = await import('./_twofactor.js'); twoStep = isEnrolled(await readState()); } catch { /* reported as not done */ }
   const steps = [
+    {
+      id: 'security', required: true, card: '', title: 'Lock your sign-in',
+      why: 'Your admin controls where the money goes. A long password plus a code from your phone keeps anyone else out, even if they guess the password.',
+      done: !tooShort && twoStep,
+      detail: [
+        tooShort ? 'Your admin password is shorter than 16 characters. In Vercel, open Settings → Environment Variables, change ADMIN_PASSWORD to at least 16 characters (a few unrelated words in a row works well), then Redeploy.' : 'Password: long enough.',
+        twoStep ? 'Two-step sign-in: on.' : 'Two-step sign-in: not on yet. You set it up the next time you sign in.',
+      ].join(' '),
+      note: 'If you lose your phone: sign in with your password and one of your 10 recovery codes in the code box. Each one works once. If you lost the recovery codes too: in Vercel add RESET_2FA with the value 1, Redeploy, sign in, and set up the app again with the setup code we email you. Then delete RESET_2FA and Redeploy.',
+    },
     {
       id: 'details', required: true, card: '', title: 'Your details',
       why: 'Your name, web address and email appear on every page, receipt, email and price tag.',
@@ -502,7 +515,8 @@ export async function setupStatus(known = {}) {
 const IS_PRODUCTION = process.env.VERCEL_ENV === 'production';
 export const SITE_BASE = siteInfo().url;
 export const WEBHOOK_URL = `${SITE_BASE}/api/webhook`;
-export const WEBHOOK_EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded'];
+// The refund and dispute events delete a paid download's copy (api/webhook.js).
+export const WEBHOOK_EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded', 'charge.dispute.created'];
 
 async function stripeClient() {
   const key = await getSetting('STRIPE_SECRET_KEY');
@@ -622,6 +636,9 @@ const CRITICAL = /stripe|vercel|github|zoho|porkbun|google|gmail|apple|icloud|ba
 // Each alert: { level: critical | warn | info, text, section }
 export function buildAlerts({ vault, checks, manifest, now = Date.now() }) {
   const out = [];
+  if (String(process.env.RESET_2FA || '').trim() === '1') {
+    out.push({ level: 'critical', text: 'RESET_2FA is set in Vercel. Once you have set up your authenticator app again, delete RESET_2FA in Vercel (Settings → Environment Variables) and Redeploy.', section: 'status' });
+  }
   (checks || []).forEach((c) => {
     if (c.state === 'error') out.push({ level: 'critical', text: `${c.name}: ${c.detail}`, section: 'status' });
     else if (c.state === 'warn') out.push({ level: 'warn', text: `${c.name}: ${c.detail}`, section: 'status' });

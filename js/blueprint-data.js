@@ -12,6 +12,7 @@
   var BLUEPRINT = {
     // The steps from an empty slate to selling, in order.
     steps: [
+      { id: 'security', title: 'Lock your sign-in', how: 'The first time you sign in, set up two-step sign-in with an authenticator app on your phone, and save your 10 recovery codes.', where: '/admin' },
       { id: 'details', title: 'Your details', how: 'Fill in the site and contact blocks at the top of js/config.js (name, web address, email).', where: 'js/config.js' },
       { id: 'payments', title: 'Take payments', how: 'Admin → Connections → Payments: paste your Stripe keys, then Test.', where: '/admin' },
       { id: 'email', title: 'Get emails from the site', how: 'Admin → Connections → Email: your mailbox and an app password, then Test.', where: '/admin' },
@@ -117,6 +118,7 @@
       ]],
       ['Admin: getting set up', '/admin', 'Signed in with your admin password. Every screen is a tile; search finds pieces and screens.', [
         ['Blueprint', 'Screen', 'This map, with your setup progress. Opens first until setup is done.', [X, ''], '—'],
+        ['Two-step sign-in', 'Sign-in', 'Signing in needs your password and a 6-digit code from your phone, so a guessed password isn’t enough. Set up the first time you sign in; 10 recovery codes for a lost phone.', [X, 'ADMIN_PASSWORD (16+ characters) in Vercel'], 'Set up at your first sign-in; nothing else opens until it is.'],
         ['Setup', 'Screen', 'Your details, payments, email, first piece, one real test purchase. Optional: prints, list, AI.', [X, 'each step checked for real'], '—'],
         ['Connections', 'Screen', 'One fill-in card per service with Save and Test. Changing Payments or Email takes your password again and emails you.', [A, 'Stripe, Email, Mailing list, Prints, AI'], 'Not connected.'],
         ['Helpers', 'Screen', 'Give someone you hire their own sign-in. They can add and edit your work; they can’t see money, records or settings, change payment links, or delete pieces. You can remove them any time and see what they did.', [A, 'Helpers'], 'Nobody but you can sign in.'],
