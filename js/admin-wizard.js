@@ -155,7 +155,7 @@
 
   var loaded = false;
   function load() {
-    if (loaded || dashboard.hidden) return;
+    if (loaded || dashboard.hidden || document.documentElement.dataset.role === 'helper') return; // the owner's alone
     loaded = true;
     refresh();
   }

@@ -93,3 +93,22 @@
 
 /* Inside the admin, on its own screen. */
 #admin-blueprint .bp { background: #0f1a2b; border-radius: 14px; padding: 1.2rem 16px; }
+
+/* What it costs to run. */
+.bp-left { min-width: 0; display: grid; gap: 2.5rem; align-content: start; }
+.bp-left > section + section { margin-top: 0; }
+.bp-cost-sum { font-size: 1.1rem; font-weight: 500; color: var(--bp-text); margin: 0 0 1rem; max-width: 62ch; }
+.bp-cost-rows { display: grid; gap: .5rem; }
+.bp-cost { background: var(--bp-panel); border: 1px solid var(--bp-line); border-radius: 12px; padding: .75rem 1rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem 1rem; align-items: baseline; }
+.bp-cost-top { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; min-width: 0; }
+.bp-cost-top strong { font-size: 1rem; }
+.bp-cost-kind { font-size: .72rem; font-weight: 600; padding: .05rem .5rem; border-radius: 99px; background: rgba(255, 210, 122, .16); color: var(--bp-warn); }
+.bp-cost.is-optional .bp-cost-kind { background: rgba(183, 196, 214, .14); color: var(--bp-dim); }
+.bp-cost.is-per-sale .bp-cost-kind { background: rgba(124, 196, 255, .16); color: var(--bp-accent); }
+.bp-cost-price { margin: 0; font-weight: 600; color: var(--bp-text); text-align: right; white-space: nowrap; }
+.bp-cost-why { grid-column: 1 / -1; margin: 0; color: var(--bp-dim); font-size: .92rem; }
+.bp-cost-note { color: var(--bp-dim); font-size: .88rem; margin: .8rem 0 0; max-width: 62ch; }
+@media (max-width: 480px) {
+  .bp-cost { grid-template-columns: 1fr; }
+  .bp-cost-price { text-align: left; white-space: normal; }
+}

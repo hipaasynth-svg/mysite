@@ -9,7 +9,8 @@
 // `price` of the listed pieces (paintings or sculptures), and writes it back.
 // Nothing else in the manifest is touched. `dryRun: true` reports the change
 // without saving.
-import { isAuthorized, hasPriceToken } from './_auth.js';
+import { isAuthorized, hasPriceToken, whoIs } from './_auth.js';
+import { limitHelperSave, logHelper } from './_helpers.js';
 import { EMPTY_MANIFEST, writeManifest, readManifestForWrite } from './_manifest.js';
 import { cleanCrop } from '../js/print-prep-math.js';
 
@@ -90,7 +91,8 @@ export default async function handler(req, res) {
     await setPrices(req, res, req.body);
     return;
   }
-  if (!isAuthorized(req)) {
+  const who = await whoIs(req);
+  if (!who) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }
@@ -224,10 +226,20 @@ export default async function handler(req, res) {
     return;
   }
 
-  const manifest = { galleries, background, paintings, sculptures, projects, collaborator, bio, windowHero, rev: cur.manifest.rev };
+  let manifest = { galleries, background, paintings, sculptures, projects, collaborator, bio, windowHero, rev: cur.manifest.rev };
+
+  // A helper's save keeps what only the owner may change (api/_helpers.js).
+  let helperNote = '';
+  if (who.role === 'helper') {
+    const limited = limitHelperSave(manifest, cur.manifest, who);
+    if (limited.error) { res.status(403).json({ error: limited.error }); return; }
+    manifest = limited.manifest;
+    helperNote = limited.summary;
+  }
 
   try {
     const rev = await writeManifest(manifest, { etag: cur.etag });
+    if (helperNote) await logHelper(who, helperNote);
     res.status(200).json({ ok: true, rev });
   } catch (err) {
     if (err.conflict) { res.status(409).json({ error: 'Another save landed at the same moment. Nothing was saved. Reload and try again.', reload: true }); return; }

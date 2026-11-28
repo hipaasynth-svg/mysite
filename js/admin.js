@@ -594,6 +594,19 @@
       fields.prepend(tag);
     }
 
+    if (isHelper()) {
+      // Payment links and prints stay the owner's; so does the price, unless
+      // the owner allowed it. The server keeps them either way.
+      const adv = fields.querySelector('.admin-advanced');
+      if (adv) adv.remove();
+      if (!role.prices) {
+        const price = fields.querySelector('[data-k="price"]');
+        price.disabled = true;
+        const hint = price.closest('label').querySelector('.admin-hint');
+        if (hint) hint.textContent = '(set by the owner)';
+      }
+      return fields;
+    }
     if (storeKey === 'paintings') fields.appendChild(printsPanel(target));
     return fields;
   }
@@ -617,7 +630,8 @@
       state[storeKey].splice(index, 1);
       renderStore(storeKey);
     });
-    slot.appendChild(removeBtn);
+    // Helpers can't delete pieces (the server refuses too): Sold instead.
+    if (!isHelper()) slot.appendChild(removeBtn);
     slot.appendChild(windowPick(piece.url));
     card.appendChild(slot);
 
@@ -1153,6 +1167,7 @@
 
   // On hand, from the pieces as loaded (and as last saved).
   function renderInventory() {
+    if (isHelper()) return;
     const box = document.getElementById('inventory-summary');
     if (!box) return;
     const rows = [['Paintings', state.paintings], ['Carvings', state.sculptures]].map(([label, list]) => {
@@ -1261,12 +1276,36 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  async function showDashboard() {
+  // Who signed in: the owner, or a helper (api/_helpers.js). A helper sees
+  // only the screens for adding and editing work. The server enforces this
+  // on every request; hiding screens here just keeps the page tidy.
+  let role = { role: 'owner' };
+  const isHelper = () => role.role === 'helper';
+  const HELPER_SECTIONS = /^admin-(paintings|sculptures|projects|gallery-.+|background|bio|collaborator|blueprint)$/;
+  function applyRole(info) {
+    role = info && info.role === 'helper' ? info : { role: 'owner' };
+    window.STUDIO_ROLE = role;
+    document.documentElement.dataset.role = role.role;
+    if (!isHelper()) return;
+    document.querySelectorAll('#admin-dashboard section.admin-section').forEach((sec) => {
+      if (!HELPER_SECTIONS.test(sec.id)) sec.remove();
+    });
+    const header = document.querySelector('.admin-header');
+    if (header && !header.querySelector('.admin-who')) {
+      const who = document.createElement('p');
+      who.className = 'admin-who';
+      who.textContent = `Signed in as ${role.name}, a helper. You can add and edit work${role.prices ? ' and prices' : ''}; money, records and settings stay with the owner.`;
+      header.appendChild(who);
+    }
+  }
+
+  async function showDashboard(info) {
+    applyRole(info);
     document.getElementById('admin-gate').hidden = true;
     const dashboard = document.getElementById('admin-dashboard');
     dashboard.hidden = false;
     await loadManifest();
-    initGiftTool();
+    if (!isHelper()) initGiftTool();
     renderProjects();
     renderStore('sculptures');
     renderStore('paintings');
@@ -1276,7 +1315,7 @@
     initCollabEditor();
     initSave();
     renderInventory();
-    initFinance();
+    if (!isHelper()) initFinance();
   }
 
   /* ---------------- Password gate ---------------- */
@@ -1294,9 +1333,10 @@
           headers: { 'x-admin-password': password },
         });
         if (!res.ok) throw new Error('Wrong password');
+        const info = await res.json().catch(() => ({}));
         sessionStorage.setItem(PASSWORD_KEY, password);
         status.textContent = '';
-        await showDashboard();
+        await showDashboard(info);
       } catch {
         status.textContent = 'Incorrect password. Please try again.';
       }
@@ -1317,7 +1357,7 @@
       try {
         const res = await fetch('/api/verify', { method: 'POST', headers: { 'x-admin-password': stashed } });
         if (res.ok) {
-          await showDashboard();
+          await showDashboard(await res.json().catch(() => ({})));
           return;
         }
       } catch {

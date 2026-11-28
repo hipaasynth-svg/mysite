@@ -21,7 +21,7 @@
 //       put in the public manifest.
 import { put, issueSignedToken } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken, handleUploadPresigned } from '@vercel/blob/client';
-import { isAuthorized } from './_auth.js';
+import { isAuthorized, whoIs } from './_auth.js';
 import { newMasterPath, pruneMasters, masterPrefix, validPieceId, findMaster } from './_prints.js';
 
 const MASTER_TYPES = ['image/jpeg', 'image/png'];
@@ -119,8 +119,16 @@ export default async function handler(req, res) {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
-  if (!isAuthorized(req)) {
+  // A helper may upload ordinary photos; hi-res scans (what download buyers
+  // pay for) stay the owner's.
+  const who = await whoIs(req);
+  if (!who) {
     res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  const scanRequest = req.body && (req.body.type === 'blob.generate-presigned-url' || ['master-token', 'master-prune', 'master-get'].includes(req.body.action));
+  if (scanRequest && !isAuthorized(req)) {
+    res.status(403).json({ error: 'Only the owner can manage hi-res scans.' });
     return;
   }
 

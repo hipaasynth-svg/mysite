@@ -69,3 +69,14 @@ test('the setup steps on the blueprint match the ones the admin checks', () => {
   const ops = fs.readFileSync(new URL('../api/_studio-ops.js', import.meta.url), 'utf8');
   for (const s of BP.steps) assert.match(ops, new RegExp(`id: '${s.id}'`), s.id);
 });
+
+test('the first screen says what the site costs to run', () => {
+  const C = BP.costs;
+  assert.ok(C && C.asOf && C.summary, 'costs block');
+  const names = C.rows.map((r) => r[0]).join(' ');
+  for (const must of ['Hosting', 'Card payments', 'domain']) assert.match(names, new RegExp(must, 'i'), must);
+  for (const r of C.rows) {
+    assert.equal(r.length, 4, r[0]);
+    assert.ok(['required', 'optional', 'per-sale'].includes(r[3]), r[0]);
+  }
+});

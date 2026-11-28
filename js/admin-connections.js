@@ -169,7 +169,7 @@
 
   var loaded = false;
   function load() {
-    if (loaded || dashboard.hidden) return;
+    if (loaded || dashboard.hidden || document.documentElement.dataset.role === 'helper') return; // the owner's alone
     loaded = true;
     post({ action: 'connections' }).then(function (d) { render(d.cards || []); })
       .catch(function (err) { list.innerHTML = ''; list.appendChild(el('p', 'ops-empty', 'Couldn’t load: ' + err.message)); loaded = false; });

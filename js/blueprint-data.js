@@ -18,6 +18,25 @@
       { id: 'piece', title: 'List something for sale', how: 'Admin → Add a piece: a photo and a price.', where: '/admin' },
       { id: 'test-purchase', title: 'Buy one thing yourself', how: 'Pay for a piece with your own card, check the email and the Sold mark, then refund it in Stripe.', where: 'your own phone' },
     ],
+    // What the site costs to run, shown on the first screen so the owner
+    // knows before they start. Each company sets its own prices: these are
+    // approximate, so the note says to check. Change a number here when a
+    // price changes. Each row: [what, cost, why / when, 'required'|'optional'|'per-sale']
+    costs: {
+      asOf: 'November 2026',
+      summary: 'About $20 a month, plus your web address, plus a fee on each card sale. No one takes a cut of your sales beyond the card fee.',
+      rows: [
+        ['Hosting (Vercel Pro)', 'about $20 / month', 'Runs the site. Vercel’s free Hobby plan is for personal, non-commercial sites, so a site that sells needs Pro.', 'required'],
+        ['Photo storage (Vercel Blob)', 'usually $0 extra', 'Pro includes an allowance that a small shop’s photos and records fit inside.', 'required'],
+        ['The code (GitHub)', '$0', 'Your copy of the site lives in a free GitHub account.', 'required'],
+        ['Web address (domain)', 'about $10–20 / year', 'Your own name, e.g. yourname.com. Until then the site works on a free vercel.app address.', 'optional'],
+        ['Card payments (Stripe)', '2.9% + 30¢ per sale', 'Stripe’s standard US card rate, taken from each payment. No monthly fee.', 'per-sale'],
+        ['Pay later (Klarna, Affirm)', 'about 6% + 30¢ per sale', 'Only on sales where the buyer chooses it. You can turn these off in Stripe.', 'per-sale'],
+        ['Prints (Printful)', 'their price per order', 'Only when a print sells. You set your price above theirs; no monthly fee.', 'per-sale'],
+        ['Email', '$0 to a few dollars / month', 'Inquiries are emailed to you for free; a business mailbox (e.g. Zoho Mail) depends on the plan you pick.', 'optional'],
+        ['AI assistant', 'pay per use', 'Only if you connect one. The AI company bills you directly, usually cents per question.', 'optional'],
+      ],
+    },
     // The home page from top to bottom, for the page diagram. Each band:
     // [label, what fills it, height weight, hidden while blank?]
     layout: [
@@ -100,6 +119,7 @@
         ['Blueprint', 'Screen', 'This map, with your setup progress. Opens first until setup is done.', [X, ''], '—'],
         ['Setup', 'Screen', 'Your details, payments, email, first piece, one real test purchase. Optional: prints, list, AI.', [X, 'each step checked for real'], '—'],
         ['Connections', 'Screen', 'One fill-in card per service with Save and Test.', [A, 'Stripe, Email, Mailing list, Prints, AI'], 'Not connected.'],
+        ['Helpers', 'Screen', 'Give someone you hire their own sign-in. They can add and edit your work; they can’t see money, records or settings, change payment links, or delete pieces. You can remove them any time and see what they did.', [A, 'Helpers'], 'Nobody but you can sign in.'],
         ['Status bar', 'Bar', 'What is connected and working, alerts, money totals.', [X, 'live checks + records'], '"All good".'],
       ]],
       ['Admin: selling', '/admin', 'Adding and managing work.', [

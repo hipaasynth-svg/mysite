@@ -21,7 +21,8 @@
 //     here, never change anything.
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
-import { isAuthorized, hasPriceToken } from './_auth.js';
+import { isAuthorized, hasPriceToken, whoIs } from './_auth.js';
+import { HELPER_STUDIO_ACTIONS, listHelpers, addHelper, updateHelper, removeHelper } from './_helpers.js';
 import { readManifest } from './_manifest.js';
 import { pieceEconomics, budgetReport, saveReceipt, readReceipt, setupStatus, setupConfirm, fixWebhook, loadVault, saveVault, connectionStatus, buildAlerts, vaultTotals, vaultKeySource, sendDigest } from './_studio-ops.js';
 import { aiComplete, aiSearch } from './_ai.js';
@@ -67,10 +68,23 @@ export default async function handler(req, res) {
   // The read-only quote also accepts the narrow price key.
   if (body.action === 'print-quote' && (isAuthorized(req) || hasPriceToken(req))) return printQuote(body, res);
   if (!isAuthorized(req)) {
-    res.status(401).json({ error: 'Unauthorized' });
-    return;
+    // A helper may use only the actions listed in api/_helpers.js (drafting
+    // a piece's story); money, records and settings are the owner's.
+    const who = HELPER_STUDIO_ACTIONS.has(body.action) ? await whoIs(req) : null;
+    if (!who) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
   }
   if (body.action === 'describe') return describe(body, res);
+  if (body.action === 'helpers') return res.status(200).json(await listHelpers());
+  if (body.action === 'helper-add' || body.action === 'helper-update' || body.action === 'helper-remove') {
+    try {
+      if (body.action === 'helper-add') return res.status(200).json(await addHelper({ name: body.name, prices: body.prices === true }));
+      if (body.action === 'helper-update') return res.status(200).json({ helper: await updateHelper(str(body.id, 20), { prices: body.prices === true }) });
+      return res.status(200).json({ removed: await removeHelper(str(body.id, 20)) });
+    } catch (err) { return res.status(400).json({ error: String((err && err.message) || err).slice(0, 200) }); }
+  }
   if (body.action === 'finance') return finance(body, res);
   if (body.action === 'ops') return ops(res);
   if (body.action === 'connections') return res.status(200).json({ cards: await settingsView() });

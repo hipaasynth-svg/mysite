@@ -540,7 +540,7 @@
   // Start once the dashboard is showing (after the password check).
   var started = false;
   function start() {
-    if (started || dashboard.hidden) return;
+    if (started || dashboard.hidden || document.documentElement.dataset.role === 'helper') return; // the owner's alone
     started = true;
     renderBar();
     bar.appendChild(el('p', 'ops-bar-loading', 'Checking what’s running…'));

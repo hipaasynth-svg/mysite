@@ -74,6 +74,32 @@
     return box;
   }
 
+  // ---- What it costs to run ----------------------------------------------
+  var KIND = { required: 'Needed', optional: 'Optional', 'per-sale': 'Per sale' };
+  function costs() {
+    var C = B.costs;
+    var box = el('section', 'bp-costs');
+    box.setAttribute('aria-labelledby', 'bp-costs-h');
+    var h = el('h2', '', 'What it costs to run');
+    h.id = 'bp-costs-h';
+    box.appendChild(h);
+    box.appendChild(el('p', 'bp-cost-sum', C.summary));
+    var list = el('div', 'bp-cost-rows');
+    C.rows.forEach(function (r) {
+      var row = el('div', 'bp-cost is-' + r[3]);
+      var top = el('div', 'bp-cost-top');
+      top.appendChild(el('strong', '', r[0]));
+      top.appendChild(el('span', 'bp-cost-kind', KIND[r[3]] || ''));
+      row.appendChild(top);
+      row.appendChild(el('p', 'bp-cost-price', r[1]));
+      row.appendChild(el('p', 'bp-cost-why', r[2]));
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+    box.appendChild(el('p', 'bp-cost-note', 'Approximate prices as of ' + C.asOf + '. Each company sets its own; check its pricing page before you sign up. Once you’re set up, add the ones you pay to Subscriptions in the admin so your Budget counts them.'));
+    return box;
+  }
+
   // ---- The home page, drawn ----------------------------------------------
   function diagram() {
     var fig = el('figure', 'bp-figure');
@@ -204,7 +230,10 @@
     // Steps and the page picture side by side on a wide screen.
     var topRow = el('div', 'bp-top');
     box.appendChild(topRow);
-    topRow.appendChild(startList(opts.start, opts.setup));
+    var left = el('div', 'bp-left');
+    topRow.appendChild(left);
+    left.appendChild(startList(opts.start, opts.setup));
+    if (B.costs) left.appendChild(costs());
     var map = el('section', 'bp-map');
     map.setAttribute('aria-labelledby', 'bp-map-h');
     var mh = el('h2', '', 'The home page, top to bottom');
@@ -218,7 +247,7 @@
     return {
       update: function (o) {
         var fresh = startList((o && o.start) || opts.start, o && o.setup);
-        topRow.replaceChild(fresh, topRow.querySelector('.bp-start'));
+        left.replaceChild(fresh, left.querySelector('.bp-start'));
       },
     };
   };

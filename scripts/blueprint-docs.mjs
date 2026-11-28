@@ -107,6 +107,17 @@ export function blueprintMarkdown(svgPath = 'docs/blueprint.svg') {
   START.forEach(([t, h], i) => L.push(`${i + 1}. **${t}**: ${h}`));
   ADMIN_STEPS().forEach((s, i) => L.push(`${START.length + i + 1}. **${s.title}** (in /admin): ${s.how}`));
   L.push('');
+  if (B.costs) {
+    const kind = { required: 'Needed', optional: 'Optional', 'per-sale': 'Per sale' };
+    L.push('**What it costs to run.** ' + B.costs.summary);
+    L.push('');
+    L.push('| What | Cost | | Why |');
+    L.push('|---|---|---|---|');
+    for (const [what, cost, why, k] of B.costs.rows) L.push(`| **${cell(what)}** | ${cell(cost)} | ${kind[k] || ''} | ${cell(why)} |`);
+    L.push('');
+    L.push(`*Approximate prices as of ${B.costs.asOf}. Each company sets its own; check its pricing page before you sign up.*`);
+    L.push('');
+  }
   L.push('**Every button and text box.** *Set in* says where: **Settings file** is a line in `js/config.js`, **Admin** is a screen in /admin, **Automatic** means the site works it out. *While blank* is what it does before you fill it in; nothing blank ever shows a placeholder or a stock photo.');
   L.push('');
   for (const [name, route, what, rows] of B.pages) {

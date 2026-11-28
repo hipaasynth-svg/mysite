@@ -39,6 +39,7 @@
     { id: 'admin-gifts', key: 'gifts', name: 'Gift cards', icon: 'gift', hint: 'Look up and redeem' },
     { id: 'admin-background', key: 'background', name: 'Background', icon: 'layers', hint: 'Photos behind the site' },
     { id: 'admin-bio', key: 'about', name: 'About me photo', icon: 'person', hint: 'Next to your bio' },
+    { id: 'admin-helpers', key: 'helpers', name: 'Helpers', icon: 'people', hint: 'Give someone safe access to add your work' },
     { id: 'admin-collaborator', key: 'collaborator', name: 'Collaborator', icon: 'people', hint: 'Optional section' },
   ];
 

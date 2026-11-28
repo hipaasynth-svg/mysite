@@ -23,6 +23,22 @@ A fresh copy opens on this same blueprint at its own web address (`/`), with eac
 7. **List something for sale** (in /admin): Admin → Add a piece: a photo and a price.
 8. **Buy one thing yourself** (in /admin): Pay for a piece with your own card, check the email and the Sold mark, then refund it in Stripe.
 
+**What it costs to run.** About $20 a month, plus your web address, plus a fee on each card sale. No one takes a cut of your sales beyond the card fee.
+
+| What | Cost | | Why |
+|---|---|---|---|
+| **Hosting (Vercel Pro)** | about $20 / month | Needed | Runs the site. Vercel’s free Hobby plan is for personal, non-commercial sites, so a site that sells needs Pro. |
+| **Photo storage (Vercel Blob)** | usually $0 extra | Needed | Pro includes an allowance that a small shop’s photos and records fit inside. |
+| **The code (GitHub)** | $0 | Needed | Your copy of the site lives in a free GitHub account. |
+| **Web address (domain)** | about $10–20 / year | Optional | Your own name, e.g. yourname.com. Until then the site works on a free vercel.app address. |
+| **Card payments (Stripe)** | 2.9% + 30¢ per sale | Per sale | Stripe’s standard US card rate, taken from each payment. No monthly fee. |
+| **Pay later (Klarna, Affirm)** | about 6% + 30¢ per sale | Per sale | Only on sales where the buyer chooses it. You can turn these off in Stripe. |
+| **Prints (Printful)** | their price per order | Per sale | Only when a print sells. You set your price above theirs; no monthly fee. |
+| **Email** | $0 to a few dollars / month | Optional | Inquiries are emailed to you for free; a business mailbox (e.g. Zoho Mail) depends on the plan you pick. |
+| **AI assistant** | pay per use | Optional | Only if you connect one. The AI company bills you directly, usually cents per question. |
+
+*Approximate prices as of November 2026. Each company sets its own; check its pricing page before you sign up.*
+
 **Every button and text box.** *Set in* says where: **Settings file** is a line in `js/config.js`, **Admin** is a screen in /admin, **Automatic** means the site works it out. *While blank* is what it does before you fill it in; nothing blank ever shows a placeholder or a stock photo.
 
 <details>
@@ -124,6 +140,7 @@ A fresh copy opens on this same blueprint at its own web address (`/`), with eac
 | **Blueprint** (screen) | This map, with your setup progress. Opens first until setup is done. | Automatic | — |
 | **Setup** (screen) | Your details, payments, email, first piece, one real test purchase. Optional: prints, list, AI. | Automatic: `each step checked for real` | — |
 | **Connections** (screen) | One fill-in card per service with Save and Test. | Admin: `Stripe, Email, Mailing list, Prints, AI` | Not connected. |
+| **Helpers** (screen) | Give someone you hire their own sign-in. They can add and edit your work; they can’t see money, records or settings, change payment links, or delete pieces. You can remove them any time and see what they did. | Admin: `Helpers` | Nobody but you can sign in. |
 | **Status bar** (bar) | What is connected and working, alerts, money totals. | Automatic: `live checks + records` | "All good". |
 
 </details>
@@ -258,3 +275,11 @@ provider (Zoho Mail works), Printful and an AI service are optional.
 - `npm test` runs the suite (also run by GitHub Actions on every change).
 - `npm run check-static` confirms `home.html` matches the settings.
 - After editing `js/config.js`, run `npm run sync-static`.
+
+## License
+
+mysite is **source-available** under the
+[PolyForm Shield License 1.0.0](LICENSE.md), copyright HipAAsynth LLC. You
+can run it, and change it, for your own business. You can't offer a product
+or service that competes with it, such as selling setups, hosting or care
+plans built on it. For that, ask HipAAsynth LLC for a separate license.
