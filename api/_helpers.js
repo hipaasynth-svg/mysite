@@ -137,7 +137,8 @@ const sameSite = (u) => !u || u.startsWith('#') || (u.startsWith('/') && !u.star
  *   • Prices stay as they were unless the owner let this helper change them;
  *     a new piece gets no price until the owner adds one.
  *   • Pieces can't be deleted (mark them Sold instead), so a sale's record
- *     always matches a piece.
+ *     always matches a piece, and a Sold piece can't be made available
+ *     again (only the owner can relist one).
  *   • Slideshow buttons may only link within the site.
  */
 export function limitHelperSave(next, cur, who) {
@@ -154,6 +155,9 @@ export function limitHelperSave(next, cur, who) {
       if (old) {
         for (const k of LOCKED) q[k] = old[k] !== undefined ? old[k] : BLANK[k];
         if (!who.prices) q.price = old.price || '';
+        // A sold piece stays sold: relisting it would let a second buyer pay
+        // for a one-of-a-kind piece that's already gone. The owner decides.
+        if (old.status === 'sold') q.status = 'sold';
         if (JSON.stringify(q) !== JSON.stringify(old)) edited += 1;
       } else {
         for (const k of LOCKED) q[k] = BLANK[k];

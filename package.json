@@ -1,13 +1,13 @@
 {
   "name": "mysite",
   "private": true,
-  "version": "1.10.0",
+  "version": "1.11.0",
   "type": "module",
   "description": "A storefront and studio-admin for an artist or maker: gallery, checkout, prints, gift certificates, budgeting and an AI assistant. Everything about the business is set in js/config.js.",
   "dependencies": {
     "@vercel/blob": "2.9.0",
     "nodemailer": "10.5.0",
-    "sharp": "0.34.5",
+    "sharp": "0.35.5",
     "stripe": "17.7.0"
   },
   "scripts": {

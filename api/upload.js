@@ -21,7 +21,7 @@
 //       put in the public manifest.
 import { put, issueSignedToken } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken, handleUploadPresigned } from '@vercel/blob/client';
-import { isAuthorized, whoIs } from './_auth.js';
+import { whoIs } from './_auth.js';
 import { newMasterPath, pruneMasters, masterPrefix, validPieceId, findMaster } from './_prints.js';
 
 const MASTER_TYPES = ['image/jpeg', 'image/png'];
@@ -112,6 +112,7 @@ async function handlePresigned(req, res, body) {
 }
 
 const ALLOWED_FOLDERS = new Set(['featured', 'studio', 'stones', 'silverRings', 'process', 'paintings', 'sculptures', 'background', 'projects', 'collaborator', 'bio']);
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_DECODED_BYTES = 8 * 1024 * 1024; // 8MB safety cap after decoding
 
 export default async function handler(req, res) {
@@ -127,7 +128,7 @@ export default async function handler(req, res) {
     return;
   }
   const scanRequest = req.body && (req.body.type === 'blob.generate-presigned-url' || ['master-token', 'master-prune', 'master-get'].includes(req.body.action));
-  if (scanRequest && !isAuthorized(req)) {
+  if (scanRequest && who.role !== 'owner') {
     res.status(403).json({ error: 'Only the owner can manage hi-res scans.' });
     return;
   }
@@ -157,13 +158,19 @@ export default async function handler(req, res) {
     return;
   }
   const [, contentType, base64] = match;
+  // Photos only. Anything else (a web page, an SVG with script in it) on
+  // the site's public storage address could be used to fool people.
+  if (!PHOTO_TYPES.has(contentType)) {
+    res.status(400).json({ error: 'Only JPEG, PNG or WebP photos can be uploaded.' });
+    return;
+  }
   const buffer = Buffer.from(base64, 'base64');
   if (buffer.byteLength > MAX_DECODED_BYTES) {
     res.status(413).json({ error: 'Image too large' });
     return;
   }
 
-  const extension = contentType.split('/')[1] || 'jpg';
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[contentType];
   const pathname = `gallery/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
 
   try {

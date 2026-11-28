@@ -104,6 +104,18 @@
     });
     box.appendChild(form);
 
+    // Payments and email decide where the money goes and where you hear
+    // about it, so a change to them takes your admin password again.
+    var confirmPw = null;
+    if (c.id === 'payments' || c.id === 'email') {
+      var cl = el('label', 'conn-field conn-confirm');
+      cl.appendChild(document.createTextNode('Your admin password, to confirm this change'));
+      confirmPw = el('input'); confirmPw.type = 'password'; confirmPw.autocomplete = 'current-password';
+      cl.appendChild(confirmPw);
+      cl.appendChild(el('small', 'conn-help', 'You’ll also get an email whenever these settings change.'));
+      form.appendChild(cl);
+    }
+
     var acts = el('div', 'conn-actions');
     var saveBtn = el('button', 'btn btn-primary', 'Save'); saveBtn.type = 'button';
     var testBtn = el('button', 'btn btn-secondary', 'Test'); testBtn.type = 'button';
@@ -118,7 +130,7 @@
       var values = {};
       Object.keys(inputs).forEach(function (k) { if (!inputs[k].disabled) values[k] = inputs[k].value; });
       saveBtn.disabled = true; msg.textContent = 'Saving…'; msg.className = 'conn-msg';
-      post({ action: 'connection-save', id: c.id, values: values })
+      post({ action: 'connection-save', id: c.id, values: values, confirmPassword: confirmPw ? confirmPw.value : undefined })
         .then(function (d) {
           var fresh = (d.cards || []).filter(function (x) { return x.id === c.id; })[0];
           if (fresh) { var nb = cardEl(fresh); box.replaceWith(nb); nb.querySelector('.conn-msg').textContent = 'Saved. Testing…'; nb.querySelector('.conn-actions .btn-secondary') && test(fresh, nb); }

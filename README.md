@@ -139,7 +139,7 @@ A fresh copy opens on this same blueprint at its own web address (`/`), with eac
 |---|---|---|---|
 | **Blueprint** (screen) | This map, with your setup progress. Opens first until setup is done. | Automatic | — |
 | **Setup** (screen) | Your details, payments, email, first piece, one real test purchase. Optional: prints, list, AI. | Automatic: `each step checked for real` | — |
-| **Connections** (screen) | One fill-in card per service with Save and Test. | Admin: `Stripe, Email, Mailing list, Prints, AI` | Not connected. |
+| **Connections** (screen) | One fill-in card per service with Save and Test. Changing Payments or Email takes your password again and emails you. | Admin: `Stripe, Email, Mailing list, Prints, AI` | Not connected. |
 | **Helpers** (screen) | Give someone you hire their own sign-in. They can add and edit your work; they can’t see money, records or settings, change payment links, or delete pieces. You can remove them any time and see what they did. | Admin: `Helpers` | Nobody but you can sign in. |
 | **Status bar** (bar) | What is connected and working, alerts, money totals. | Automatic: `live checks + records` | "All good". |
 

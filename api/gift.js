@@ -15,7 +15,7 @@
 // Needs STRIPE_SECRET_KEY (same as the art store). Optional GIFT_CODE_SECRET
 // keys the code generator; without it the Stripe key is used.
 import Stripe from 'stripe';
-import { isAuthorized } from './_auth.js';
+import { isOwner } from './_auth.js';
 import { loadConfig, siteInfo } from './_config.js';
 import { SITE_TAG, giftSettings, stampGift, findByCode, redeem, normalizeCode } from './_gift.js';
 import { getSetting } from './_settings.js';
@@ -116,7 +116,7 @@ export default async function handler(req, res) {
     }
 
     if (body.action === 'lookup' || body.action === 'redeem') {
-      if (!isAuthorized(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+      if (!(await isOwner(req))) { res.status(401).json({ error: 'Unauthorized' }); return; }
       const code = normalizeCode(body.code);
       if (!code) { res.status(400).json({ error: 'That doesn’t look like a gift code (format CC-XXXX-XXXX-XXXX).' }); return; }
       if (body.action === 'lookup') {

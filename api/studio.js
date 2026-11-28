@@ -21,13 +21,14 @@
 //     here, never change anything.
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
-import { isAuthorized, hasPriceToken, whoIs } from './_auth.js';
+import { hasPriceToken, whoIs, matchesAdminPassword } from './_auth.js';
 import { HELPER_STUDIO_ACTIONS, listHelpers, addHelper, updateHelper, removeHelper } from './_helpers.js';
 import { readManifest } from './_manifest.js';
 import { pieceEconomics, budgetReport, saveReceipt, readReceipt, setupStatus, setupConfirm, fixWebhook, loadVault, saveVault, connectionStatus, buildAlerts, vaultTotals, vaultKeySource, sendDigest } from './_studio-ops.js';
 import { aiComplete, aiSearch } from './_ai.js';
 import { localPlace, siteInfo } from './_config.js';
 import { agentSystem, buildAgentData, summarizeSales, agentPrompt, searchRules, localAdsQuestion, DEFAULT_INSTRUCTIONS, MAX_INSTRUCTIONS } from './_agent.js';
+import { sendToStudio } from './_email.js';
 import { getSetting, settingsView, saveSettings, getInternal, setInternal } from './_settings.js';
 
 // The writing assistant can be Grok, Claude or ChatGPT (api/_ai.js); the
@@ -66,16 +67,16 @@ export default async function handler(req, res) {
   }
   const body = req.body || {};
   // The read-only quote also accepts the narrow price key.
-  if (body.action === 'print-quote' && (isAuthorized(req) || hasPriceToken(req))) return printQuote(body, res);
-  if (!isAuthorized(req)) {
-    // A helper may use only the actions listed in api/_helpers.js (drafting
-    // a piece's story); money, records and settings are the owner's.
-    const who = HELPER_STUDIO_ACTIONS.has(body.action) ? await whoIs(req) : null;
-    if (!who) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
+  if (body.action === 'print-quote' && hasPriceToken(req)) return printQuote(body, res);
+  // Everyone signs in through whoIs (with its lockout). A helper may use
+  // only the actions listed in api/_helpers.js (drafting a piece's story);
+  // money, records and settings are the owner's.
+  const who = await whoIs(req);
+  if (!who || (who.role !== 'owner' && !HELPER_STUDIO_ACTIONS.has(body.action))) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
   }
+  if (body.action === 'print-quote') return printQuote(body, res);
   if (body.action === 'describe') return describe(body, res);
   if (body.action === 'helpers') return res.status(200).json(await listHelpers());
   if (body.action === 'helper-add' || body.action === 'helper-update' || body.action === 'helper-remove') {
@@ -88,7 +89,7 @@ export default async function handler(req, res) {
   if (body.action === 'finance') return finance(body, res);
   if (body.action === 'ops') return ops(res);
   if (body.action === 'connections') return res.status(200).json({ cards: await settingsView() });
-  if (body.action === 'connection-save') return connectionSave(body, res);
+  if (body.action === 'connection-save') return connectionSave(body, res, req);
   if (body.action === 'connection-test') return res.status(200).json({ checks: await connectionStatus(str(body.id, 40)) });
   if (body.action === 'stripe-fix-webhook') {
     try { const r = await fixWebhook(); return res.status(200).json({ ok: true, ...r, checks: await connectionStatus('payments') }); }
@@ -435,9 +436,33 @@ async function vaultSave(body, res) {
 //   POST { action: 'connections' } → the Connections cards (no secret values)
 //   POST { action: 'connection-save', id, values, clear } → save one card
 //   POST { action: 'connection-test', id } → run that card's check now
-async function connectionSave(body, res) {
+// Where the money goes and where the owner hears about it: changing these
+// takes the admin password typed again, and the owner is emailed first.
+const GUARDED_CARDS = new Set(['payments', 'email']);
+
+async function connectionSave(body, res, req) {
+  const id = str(body.id, 40);
+  if (GUARDED_CARDS.has(id) && !matchesAdminPassword(body.confirmPassword)) {
+    res.status(403).json({ error: 'Type your admin password to confirm a change to payments or email.', confirm: true });
+    return;
+  }
+  const keys = Object.keys(body.values || {}).filter((k) => String(body.values[k] || '').trim()).slice(0, 20);
+  const cleared = Array.isArray(body.clear) ? body.clear.map((k) => str(k, 60)) : [];
+  if (keys.length || cleared.length) {
+    // Sent BEFORE the change, with the settings as they are now, to the
+    // address in js/config.js (which can't be changed from the admin), so a
+    // change to the email settings can't hide itself.
+    const ip = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim() || 'unknown';
+    await sendToStudio(`Your site's ${id} settings are being changed`, {
+      Card: id,
+      Changed: [...keys, ...cleared.map((k) => `${k} (cleared)`)].join(', '),
+      When: new Date().toISOString(),
+      From_address: ip,
+      If_this_wasnt_you: 'Change your ADMIN_PASSWORD in Vercel now, then check this card and your Stripe account.',
+    }, { toOwner: true }).catch(() => false);
+  }
   try {
-    const cards = await saveSettings(str(body.id, 40), body.values || {}, Array.isArray(body.clear) ? body.clear.map((k) => str(k, 60)) : []);
+    const cards = await saveSettings(id, body.values || {}, cleared);
     res.status(200).json({ ok: true, cards });
   } catch (err) {
     res.status(err.userFacing ? 400 : 500).json({ error: String((err && err.message) || err).slice(0, 500) });

@@ -9,7 +9,7 @@
 // `price` of the listed pieces (paintings or sculptures), and writes it back.
 // Nothing else in the manifest is touched. `dryRun: true` reports the change
 // without saving.
-import { isAuthorized, hasPriceToken, whoIs } from './_auth.js';
+import { isOwner, hasPriceToken, whoIs } from './_auth.js';
 import { limitHelperSave, logHelper } from './_helpers.js';
 import { EMPTY_MANIFEST, writeManifest, readManifestForWrite } from './_manifest.js';
 import { cleanCrop } from '../js/print-prep-math.js';
@@ -28,7 +28,7 @@ function sanitizeCrops(input) {
 }
 
 async function setPrices(req, res, body) {
-  if (!isAuthorized(req) && !hasPriceToken(req)) {
+  if (!hasPriceToken(req) && !(await isOwner(req))) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }

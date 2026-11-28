@@ -1332,6 +1332,11 @@
           method: 'POST',
           headers: { 'x-admin-password': password },
         });
+        if (res.status === 429) {
+          const d = await res.json().catch(() => ({}));
+          status.textContent = `Too many wrong tries. Sign-in is paused for about ${d.minutes || 15} minutes.`;
+          return;
+        }
         if (!res.ok) throw new Error('Wrong password');
         const info = await res.json().catch(() => ({}));
         sessionStorage.setItem(PASSWORD_KEY, password);

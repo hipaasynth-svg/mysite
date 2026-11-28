@@ -76,14 +76,16 @@ export async function zohoTransport() {
 }
 
 /** Email the studio. Returns true when the provider accepted the message. */
-export async function sendToStudio(subject, fields, { replyTo } = {}) {
+export async function sendToStudio(subject, fields, { replyTo, toOwner = false } = {}) {
   if ((await mailProvider()) === 'zoho') {
     try {
       const t = await zohoTransport();
       const from = (await env('MAIL_FROM')) || STUDIO_ADDRESS;
       await t.sendMail({
         from: `"Studio website" <${from}>`,
-        to: (await env('STUDIO_EMAIL')) || STUDIO_ADDRESS,
+        // toOwner: security notices also go to the address in js/config.js,
+        // which can't be changed from the admin.
+        to: [...new Set([(await env('STUDIO_EMAIL')) || STUDIO_ADDRESS, toOwner ? STUDIO_ADDRESS : ''].filter(Boolean))].join(', '),
         subject: oneLine(subject),
         text: asText(fields),
         ...(replyTo && EMAIL_RE.test(replyTo) ? { replyTo: oneLine(replyTo) } : {}),
