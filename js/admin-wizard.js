@@ -112,6 +112,8 @@
   }
 
   function render(d) {
+    // The Blueprint screen ticks its steps from the same answer.
+    try { document.dispatchEvent(new CustomEvent('studio:setup', { detail: d })); } catch (e) { /* old browser */ }
     list.innerHTML = '';
     var n = 0;
     (d.steps || []).forEach(function (s) { list.appendChild(stepEl(s, ++n)); });

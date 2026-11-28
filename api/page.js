@@ -1,4 +1,5 @@
-// Serves the site's other pages (/admin, /gift, /tag, /window, /robots.txt) from
+// Serves the site's other pages (/admin, /gift, /tag, /window, /blueprint,
+// /robots.txt) from
 // templates/, with their {{site.…}} placeholders filled from js/config.js, so
 // one copy of the code works for any business. Each page is built once per
 // server instance and cached at the edge.
@@ -7,14 +8,16 @@
 //   it sends visitors to the home page (a new site starts with it off).
 import fs from 'node:fs';
 import { brand, siteInfo } from './_config.js';
+import { sendBlueprint } from './_blueprint-page.js';
 
-const PAGES = new Set(['admin', 'gift', 'tag', 'window', 'robots']);
+const PAGES = new Set(['admin', 'gift', 'tag', 'window', 'robots', 'blueprint']);
 const FILE = (n) => (n === 'robots' ? 'robots.txt' : `${n}.html`);
 const cache = new Map();
 
 export default function handler(req, res) {
   const name = String((req.query && req.query.p) || '');
   if (!PAGES.has(name)) { res.status(404).send('Not found'); return; }
+  if (name === 'blueprint') { sendBlueprint(res); return; }
   if (name === 'window' && !siteInfo().windowEnabled) {
     res.statusCode = 302;
     res.setHeader('Location', '/');

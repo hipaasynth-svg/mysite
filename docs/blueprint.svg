@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 857" width="920" height="857" role="img" aria-labelledby="t">
+<title id="t">Site blueprint: where it starts, and the home page top to bottom</title>
+<style>
+  .bg{fill:#0f1a2b}.card{fill:#16243a;stroke:#2e4566}.card.a{stroke:#7cc4ff}
+  .num{fill:#2e4566}.num.a{fill:#7cc4ff}.numt{fill:#eef3fa;font:600 13px sans-serif}
+  .t{fill:#eef3fa;font:600 15px sans-serif}.d{fill:#b7c4d6;font:12.5px sans-serif}
+  .h1{fill:#eef3fa;font:700 24px Georgia,serif}.h2{fill:#7cc4ff;font:600 12px sans-serif;letter-spacing:.08em}
+  .h2s{fill:#b7c4d6;font:italic 13px sans-serif}
+  .phone{fill:#16243a;stroke:#2e4566;stroke-width:2}.dot{fill:#2e4566}
+  .band{fill:rgba(124,196,255,.1);stroke:#7cc4ff;stroke-width:1.4}.band.opt{fill:none;stroke:#b7c4d6;stroke-dasharray:6 5}
+  .bl{fill:#eef3fa;font:600 13px sans-serif}.bf{fill:#b7c4d6;font:11px monospace}.lg{fill:#b7c4d6;font:12.5px sans-serif}
+</style>
+<rect width="920" height="857" rx="16" class="bg"/>
+<text x="28" y="40" class="h2">SITE BLUEPRINT</text>
+<text x="28" y="70" class="h1">Where it starts</text>
+<text x="534" y="70" class="h1">The home page, top to bottom</text>
+<rect x="28" y="92" width="470" height="50" rx="10" class="card a"/>
+<circle cx="54" cy="117" r="14" class="num a"/>
+<text x="54" y="122" class="numt" text-anchor="middle">1</text>
+<text x="80" y="113" class="t">On the web</text>
+<text x="80" y="131" class="d">Import the repo into Vercel and Deploy.</text>
+<rect x="28" y="150" width="470" height="50" rx="10" class="card a"/>
+<circle cx="54" cy="175" r="14" class="num a"/>
+<text x="54" y="180" class="numt" text-anchor="middle">2</text>
+<text x="80" y="171" class="t">Storage connected</text>
+<text x="80" y="189" class="d">Vercel → Storage → Create → Blob.</text>
+<rect x="28" y="208" width="470" height="50" rx="10" class="card a"/>
+<circle cx="54" cy="233" r="14" class="num a"/>
+<text x="54" y="238" class="numt" text-anchor="middle">3</text>
+<text x="80" y="229" class="t">Admin password set</text>
+<text x="80" y="247" class="d">Vercel → Environment Variables → ADMIN_PASSWORD.</text>
+<rect x="28" y="266" width="470" height="50" rx="10" class="card a"/>
+<circle cx="54" cy="291" r="14" class="num a"/>
+<text x="54" y="296" class="numt" text-anchor="middle">4</text>
+<text x="80" y="287" class="t">Your name in the settings file</text>
+<text x="80" y="305" class="d">js/config.js → site.name. Home page appears.</text>
+<text x="28" y="338" class="h2s">then, signed in at /admin</text>
+<rect x="28" y="350" width="470" height="50" rx="10" class="card b"/>
+<circle cx="54" cy="375" r="14" class="num b"/>
+<text x="54" y="380" class="numt" text-anchor="middle">5</text>
+<text x="80" y="371" class="t">Take payments</text>
+<text x="80" y="389" class="d">Admin → Connections → Payments: paste your Stripe keys, then Test.</text>
+<rect x="28" y="408" width="470" height="50" rx="10" class="card b"/>
+<circle cx="54" cy="433" r="14" class="num b"/>
+<text x="54" y="438" class="numt" text-anchor="middle">6</text>
+<text x="80" y="429" class="t">Get emails from the site</text>
+<text x="80" y="447" class="d">Admin → Connections → Email: your mailbox and an app password,…</text>
+<rect x="28" y="466" width="470" height="50" rx="10" class="card b"/>
+<circle cx="54" cy="491" r="14" class="num b"/>
+<text x="54" y="496" class="numt" text-anchor="middle">7</text>
+<text x="80" y="487" class="t">List something for sale</text>
+<text x="80" y="505" class="d">Admin → Add a piece: a photo and a price.</text>
+<rect x="28" y="524" width="470" height="50" rx="10" class="card b"/>
+<circle cx="54" cy="549" r="14" class="num b"/>
+<text x="54" y="554" class="numt" text-anchor="middle">8</text>
+<text x="80" y="545" class="t">Buy one thing yourself</text>
+<text x="80" y="563" class="d">Pay for a piece with your own card, check the email and the…</text>
+<rect x="534" y="92" width="358" height="713" rx="18" class="phone"/>
+<circle cx="713" cy="101" r="3" class="dot"/>
+<rect x="546" y="110" width="334" height="90" rx="7" class="band"/>
+<text x="556" y="153" class="bl">Top banner: name, status, slideshow</text>
+<text x="556" y="168" class="bf">hero.* · Admin → Home slideshow</text>
+<rect x="546" y="206" width="334" height="38" rx="7" class="band"/>
+<text x="556" y="223" class="bl">&quot;Get involved&quot; buttons</text>
+<text x="556" y="238" class="bf">text.cta* · contact.*</text>
+<rect x="546" y="250" width="334" height="60" rx="7" class="band opt"/>
+<text x="556" y="278" class="bl">Second store (e.g. Sculptures)</text>
+<text x="556" y="293" class="bf">Admin → Carvings</text>
+<rect x="546" y="316" width="334" height="60" rx="7" class="band"/>
+<text x="556" y="344" class="bl">Featured Work gallery</text>
+<text x="556" y="359" class="bf">Admin → Featured gallery</text>
+<rect x="546" y="382" width="334" height="60" rx="7" class="band opt"/>
+<text x="556" y="410" class="bl">Main store (e.g. Paintings)</text>
+<text x="556" y="425" class="bf">Admin → Paintings</text>
+<rect x="546" y="448" width="334" height="45" rx="7" class="band opt"/>
+<text x="556" y="468.5" class="bl">About</text>
+<text x="556" y="483.5" class="bf">bio.* · Admin → About me photo</text>
+<rect x="546" y="499" width="334" height="45" rx="7" class="band opt"/>
+<text x="556" y="519.5" class="bl">Pricing</text>
+<text x="556" y="534.5" class="bf">pricing[] · pricingNote</text>
+<rect x="546" y="550" width="334" height="45" rx="7" class="band opt"/>
+<text x="556" y="570.5" class="bl">Classes &amp; events</text>
+<text x="556" y="585.5" class="bf">offerings[]</text>
+<rect x="546" y="601" width="334" height="60" rx="7" class="band"/>
+<text x="556" y="629" class="bl">Inquiry form</text>
+<text x="556" y="644" class="bf">text.inquiry*</text>
+<rect x="546" y="667" width="334" height="38" rx="7" class="band opt"/>
+<text x="556" y="684" class="bl">Collaborator</text>
+<text x="556" y="699" class="bf">Admin → Collaborator</text>
+<rect x="546" y="711" width="334" height="38" rx="7" class="band"/>
+<text x="556" y="728" class="bl">Stay in Touch signup</text>
+<text x="556" y="743" class="bf">text.signup* · Connections → Mailing list</text>
+<rect x="546" y="755" width="334" height="38" rx="7" class="band"/>
+<text x="556" y="772" class="bl">Footer</text>
+<text x="556" y="787" class="bf">contact.* · sponsors[]</text>
+<rect x="534" y="824" width="22" height="13" rx="3" class="band"/><text x="564" y="835" class="lg">Always shown</text>
+<rect x="674" y="824" width="22" height="13" rx="3" class="band opt"/><text x="704" y="835" class="lg">Hidden until filled in</text>
+</svg>

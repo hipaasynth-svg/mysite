@@ -16,6 +16,7 @@
   // Friendly names, icons and order. A section not listed here still gets a
   // tile, using its own heading, so new sections never go missing.
   var KNOWN = [
+    { id: 'admin-blueprint', key: 'blueprint', name: 'Blueprint', icon: 'map', hint: 'Every part of the site, and where to start' },
     { id: 'admin-setup', key: 'setup', name: 'Setup', icon: 'check', hint: 'What’s left before you can sell' },
     { id: 'admin-agent', key: 'assistant', name: 'Assistant', icon: 'spark', hint: 'Ask about money, bills, sales' },
     { id: 'admin-connections', key: 'connections', name: 'Connections', icon: 'plug', hint: 'Stripe, email, prints, AI: fill in and test' },
@@ -44,6 +45,7 @@
   // Small line icons (24px grid, stroke only), so tiles read at a glance.
   var ICONS = {
     plus: '<path d="M12 5v14M5 12h14"/>',
+    map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
     frame: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="8.5" r="1.5"/>',
     chisel: '<path d="M14 3l7 7-9 9H5v-7z"/><path d="M5 19l-2 2"/>',
     play: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Site Blueprint</title>
+  <meta name="robots" content="noindex" />
+  <meta name="description" content="A map of every part of this site: what it does, where it's set, and what it does while blank." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230f1a2b'/%3E%3Cpath d='M25 30h50M25 50h50M25 70h30' stroke='%237cc4ff' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/blueprint.css" />
+</head>
+<body class="bp-body">
+  <main class="bp-shell">
+    <header class="bp-hero">
+      <span class="bp-eyebrow">Site blueprint</span>
+      <h1>Every part of your site, on one page</h1>
+      <p>What each button and text box does, where you fill it in, and what it does while it’s still blank. Start at the top and work down.</p>
+      <nav class="bp-links" aria-label="Go to">
+        <a href="/admin">Open the admin</a>
+        <a class="is-quiet" href="#bp-parts-h">Jump to every part</a>
+      </nav>
+    </header>
+    <div id="bp-root"><noscript><p>The blueprint needs JavaScript to draw. The same map is in the README on GitHub.</p></noscript></div>
+  </main>
+  <script>window.BLUEPRINT_START = /*START_STATUS*/null;</script>
+  <script src="/js/blueprint-data.js"></script>
+  <script src="/js/blueprint.js"></script>
+  <script>
+    if (window.renderBlueprint) window.renderBlueprint(document.getElementById('bp-root'), { start: window.BLUEPRINT_START });
+  </script>
+</body>
+</html>

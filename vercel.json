@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/home.js": {
-      "includeFiles": "{home.html,js/config.js,js/projects.js,js/gallery.js}"
+      "includeFiles": "{home.html,templates/blueprint.html,js/config.js,js/projects.js,js/gallery.js}"
     },
     "api/gift.js": {
       "includeFiles": "js/config.js"
@@ -107,6 +107,10 @@
     {
       "source": "/tag",
       "destination": "/api/page?p=tag"
+    },
+    {
+      "source": "/blueprint",
+      "destination": "/api/page?p=blueprint"
     },
     {
       "source": "/window",

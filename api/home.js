@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import { readManifest } from './_manifest.js';
 import { loadConfig, brand, siteInfo } from './_config.js';
+import { siteIsNamed, sendBlueprint } from './_blueprint-page.js';
 import {
   prerender, renderHero, renderFeaturedGallery, loadHeroProjects, loadSiteGallery,
 } from './_prerender.js';
@@ -37,6 +38,9 @@ async function readManifestFast(ms = 1200) {
 }
 
 export default async function handler(req, res) {
+  // A brand-new site (no business name yet) opens on its blueprint, not on
+  // an empty home page.
+  if (!siteIsNamed()) { sendBlueprint(res); return; }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   // The prerendered HTML doesn't vary by request, so cache it at the edge like
   // the other routes; it changes when config.js is deployed or the admin
@@ -77,8 +81,6 @@ export default async function handler(req, res) {
   // Fill the {{site.…}} placeholders (name, address, contact) from js/config.js.
   res.status(200).send(brand(html));
 }
-
-// Exported for tests.
 
 // Exported for tests.
 export { prerender };
