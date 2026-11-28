@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Price tags — {{site.name}}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/tag.css" />
+</head>
+<body>
+  <!-- Printable price tags for the display: one US Letter sheet per piece,
+       folded in half across the middle into a tent that stands on the floor
+       beside the work. The top half prints upside down so both sides read
+       the right way up once folded. Everything on it comes from /admin, the
+       same words and price as the piece's page on the site. -->
+  <div class="tag-toolbar">
+    <p id="tag-status">Loading…</p>
+    <button type="button" id="tag-print" hidden>Print</button>
+    <p class="tag-hint">Print on US Letter at 100% (not “fit to page”), fold across the dashed line, and stand it beside the piece. The code opens checkout for that piece.</p>
+  </div>
+  <div id="tag-sheets"></div>
+  <script src="/js/vendor/qrcode.js"></script>
+  <script src="/js/config.js"></script>
+  <script src="/js/tag.js"></script>
+</body>
+</html>

@@ -1,0 +1,1216 @@
+/* =========================================================
+   Site styles
+   Palette: near-black + warm bronze/gold accent + cream text
+   ========================================================= */
+
+:root {
+  --ink: #0d0c0b;
+  --ink-dim: rgba(15, 13, 11, 0.9);
+  --cream: #f4efe6;
+  --cream-dim: rgba(244, 239, 230, 0.72);
+  --gold: #c8a869;
+  --gold-deep: #7a5a1e;
+  --gold-soft: rgba(200, 168, 105, 0.16);
+  --card-bg: rgba(24, 22, 20, 0.62);
+  --card-border: rgba(244, 239, 230, 0.14);
+  --shadow-lg: 0 30px 60px -20px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 16px 32px -12px rgba(0, 0, 0, 0.55);
+  --radius: 14px;
+  --serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+/* The `hidden` attribute must always win over any element's own `display`
+   rule (flex, grid, etc.) — without `!important` here, a class like
+   .content-section{display:flex} silently overrides the browser's default
+   [hidden]{display:none} and the "hidden" element renders anyway. */
+[hidden] { display: none !important; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  font-family: var(--sans);
+  color: var(--cream);
+  min-height: 100vh;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+img { max-width: 100%; display: block; }
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  background: var(--gold);
+  color: var(--ink);
+  padding: 0.75rem 1.25rem;
+  z-index: 999;
+  border-radius: 0 0 8px 0;
+}
+.skip-link:focus { left: 0; }
+
+/* ---------- Background layer ---------- */
+#bg-layer {
+  position: fixed;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: brightness(1.5) saturate(1.1) blur(0px);
+  transform: scale(1);
+  transition: filter 0.9s ease, transform 0.9s ease;
+  z-index: -2;
+}
+/* Once the visitor starts scrolling, blur the slideshow completely so it
+   reads as texture behind the content cards instead of a sharp photo
+   competing with them. The slight scale hides the soft edge blur would
+   otherwise reveal around the fixed layer's viewport bounds. */
+body.is-scrolled #bg-layer {
+  filter: brightness(1.15) saturate(1.05) blur(32px);
+  transform: scale(1.1);
+}
+#bg-scrim {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8,7,6,0.18) 0%, rgba(8,7,6,0.3) 40%, rgba(8,7,6,0.55) 100%);
+  z-index: -1;
+}
+/* Fades in on top of #bg-scrim once scrolled, deepening the darkening so
+   text stays readable against the now-blurred (and still bright) background. */
+#bg-scrim-dark {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5,4,3,0.4) 0%, rgba(5,4,3,0.5) 40%, rgba(5,4,3,0.72) 100%);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  z-index: -1;
+}
+body.is-scrolled #bg-scrim-dark { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  #bg-layer, #bg-scrim-dark { transition: none; }
+}
+
+/* Background slideshow: stacked layers inside #bg-layer that cross-fade. */
+#bg-layer.bg-slideshow { background-image: none !important; }
+.bg-slide {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 1.4s ease-in-out;
+}
+.bg-slide.is-active { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .bg-slide { transition: none; }
+}
+
+/* ---------- Hero: current projects slideshow ---------- */
+/* A full-screen, opaque slideshow of its own (it covers the fixed site
+   background). Photos fill the screen; each project's text sits lower-left
+   on a dark gradient so it stays readable over any photo. */
+.hero {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(1.25rem, 3vw, 2rem) clamp(1rem, 5vw, 4rem) clamp(1rem, 3vw, 1.75rem);
+  color: var(--cream);
+  background: #0b0a09;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero-media { position: absolute; inset: 0; z-index: -2; }
+.hero-media-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.2s ease-in-out;
+}
+.hero-media-slide.is-active { opacity: 1; }
+/* Each photo is shown WHOLE: never cropped, never zoomed. It sits between
+   the top bar and the project text (or to the right of the text on wide
+   screens), so the words are never printed over the art. A blurred, dark
+   wash of the same photo fills the rest of the screen. */
+.hero {
+  --hero-art-top: calc(env(safe-area-inset-top) + 92px);
+  --hero-gutter: clamp(1rem, 5vw, 4rem);
+  /* The painting gets at least this much height above the text. */
+  --hero-art-min: max(220px, 42svh);
+  min-height: max(100svh, calc(var(--hero-art-top) + var(--hero-art-min) + var(--hero-copy-h, 0px) + 1rem));
+}
+.hero-media-wash {
+  position: absolute;
+  inset: -48px;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(32px) brightness(0.36) saturate(1.1);
+}
+.hero-media-slide img {
+  position: absolute;
+  top: var(--hero-art-top);
+  left: 50%;
+  transform: translateX(-50%);
+  width: auto;
+  height: auto;
+  max-width: calc(100% - 2 * var(--hero-gutter));
+  max-height: max(var(--hero-art-min), calc(100% - var(--hero-art-top) - var(--hero-copy-h, 45svh) - 1rem));
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+@media (min-width: 900px) {
+  /* Wide screens: text lower-left, the photo whole on the right, starting
+     right under the top bar and as tall as the first screen allows, so it
+     fills the top of the page instead of sitting low and cut off. */
+  .hero { min-height: 100svh; } /* the text sits beside the art, not under it */
+  .hero .hero-projects { max-width: min(720px, 46%); }
+  .hero-media-slide img {
+    top: var(--hero-art-top);
+    left: auto;
+    right: var(--hero-gutter);
+    transform: none;
+    max-width: calc(52% - var(--hero-gutter));
+    max-height: calc(100svh - var(--hero-art-top) - 1.5rem);
+  }
+}
+
+/* Readability scrims: a little darkening behind the top bar and the text. */
+.hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(8, 7, 6, 0.45) 0%, rgba(8, 7, 6, 0) 12%),
+    linear-gradient(0deg, rgba(8, 7, 6, 0.6) 0%, rgba(8, 7, 6, 0) 30%);
+}
+
+/* Used for the first paint so slides appear without animating in. */
+.hero.hero-instant .hero-media-slide,
+.hero.hero-instant .hero-copy { transition: none !important; }
+
+/* Top bar: name on the left, availability on the right */
+.hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.hero-heading {
+  font-family: var(--serif);
+  font-size: clamp(1.3rem, 2.4vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin: 0;
+  color: var(--cream);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+}
+.hero-discipline {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6);
+}
+.hero-status { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; }
+.books-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 1rem;
+  border: 1px solid rgba(244, 239, 230, 0.3);
+  border-radius: 999px;
+  background: rgba(13, 12, 11, 0.45);
+  backdrop-filter: blur(8px);
+}
+.books-open .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4cc265;
+  box-shadow: 0 0 0 4px rgba(76, 194, 101, 0.22);
+}
+.books-open-label {
+  font-family: var(--serif);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-size: 0.95rem;
+  color: var(--cream);
+}
+.hero-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--cream-dim);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}
+
+/* Project copy: all slides share one grid cell, so the block is always as
+   tall as the longest slide and nothing jumps when slides change. */
+.hero-projects {
+  margin-top: auto;
+  padding-top: 3rem;
+  max-width: 720px;
+}
+.hero-copies { display: grid; }
+.hero-copy {
+  grid-area: 1 / 1;
+  align-self: end;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(14px);
+  transition: opacity 0.7s ease, transform 0.7s ease, visibility 0s linear 0.7s;
+}
+.hero-copy.is-active {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.8s ease 0.25s, transform 0.8s ease 0.25s, visibility 0s;
+}
+.hero-copy-tag {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.hero-copy-tag span:first-child:not(.hero-copy-count) {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid rgba(200, 168, 105, 0.55);
+  border-radius: 999px;
+  background: rgba(13, 12, 11, 0.4);
+}
+.hero-copy-count { color: var(--cream-dim); font-weight: 500; letter-spacing: 0.12em; }
+.hero-copy-title.is-long { font-size: clamp(1.6rem, 3.4vw, 2.6rem); line-height: 1.15; }
+.hero-copy-title {
+  font-family: var(--serif);
+  font-size: clamp(2.1rem, 5.6vw, 4.25rem);
+  line-height: 1.05;
+  font-weight: 700;
+  margin: 0 0 1rem;
+  color: #fff;
+  text-shadow: 0 4px 30px rgba(0, 0, 0, 0.45);
+  text-wrap: balance;
+}
+.hero-copy-blurb {
+  margin: 0 0 1.6rem;
+  max-width: 560px;
+  font-size: clamp(1rem, 1.5vw, 1.15rem);
+  line-height: 1.6;
+  color: rgba(244, 239, 230, 0.9);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+}
+
+/* Slide controls: prev · dots · next · pause */
+.hero-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1.75rem;
+}
+.hero-ctrl {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(244, 239, 230, 0.3);
+  background: rgba(13, 12, 11, 0.35);
+  color: var(--cream);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.hero-ctrl:hover { background: rgba(13, 12, 11, 0.6); border-color: var(--gold); }
+.hero-ctrl .icon-play { display: none; }
+.hero.is-paused .hero-ctrl .icon-play { display: block; }
+.hero.is-paused .hero-ctrl .icon-pause { display: none; }
+.hero-dots { display: flex; align-items: center; gap: 0.15rem; }
+.hero-dot {
+  /* 44px tap target around a small visual dot */
+  width: 28px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  position: relative;
+}
+.hero-dot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: rgba(244, 239, 230, 0.45);
+  transition: width 0.3s ease, background 0.3s ease;
+}
+.hero-dot[aria-current="true"]::before { width: 22px; background: var(--gold); }
+.hero-ctrl:focus-visible,
+.hero-dot:focus-visible,
+.hero .btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+
+/* Always-visible "Get involved / Follow" bar */
+.hero-involve {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid rgba(244, 239, 230, 0.18);
+}
+.hero-involve-label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--cream-dim);
+}
+.hero-involve-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.hero-involve-contact { display: inline-flex; gap: 0.6rem; }
+.hero-involve .btn { padding: 0.7rem 1.25rem; font-size: 0.9rem; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.85rem 1.6rem;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 0.95rem;
+  text-decoration: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.btn:hover { transform: translateY(-2px); }
+.btn:active { transform: translateY(0); }
+
+.btn-primary {
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+.btn-primary:hover { box-shadow: 0 20px 40px -14px rgba(200, 168, 105, 0.45); }
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.4);
+  color: var(--ink);
+  border-color: rgba(21, 19, 16, 0.25);
+  backdrop-filter: blur(6px);
+}
+.btn-secondary:hover { background: rgba(255, 255, 255, 0.55); }
+
+/* Light-on-dark outline buttons for the hero */
+.btn-ghost,
+.btn-icon {
+  background: rgba(13, 12, 11, 0.35);
+  color: var(--cream);
+  border-color: rgba(244, 239, 230, 0.35);
+  backdrop-filter: blur(6px);
+}
+.btn-ghost:hover,
+.btn-icon:hover { background: rgba(13, 12, 11, 0.6); border-color: var(--gold); }
+
+/* ---------- Intake form ---------- */
+/* Lives in its own content card below the hero (#inquire). */
+.content-card.inquire-card { max-width: 760px; }
+.intake-form {
+  width: 100%;
+  text-align: left;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.field { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1rem; }
+.form-row .field { margin-bottom: 0; }
+
+.field label {
+  font-size: 0.85rem;
+  color: var(--cream-dim);
+}
+.field .optional { font-style: italic; opacity: 0.7; }
+
+.field input,
+.field select,
+.field textarea {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 0.7rem 0.85rem;
+  color: var(--cream);
+  font-family: var(--sans);
+  font-size: 0.95rem;
+  resize: vertical;
+}
+.field input::placeholder,
+.field textarea::placeholder {
+  color: rgba(244, 239, 230, 0.45);
+}
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+
+.btn-submit { width: 100%; justify-content: center; margin-top: 0.25rem; }
+
+.form-status {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  min-height: 1.2em;
+  color: var(--gold);
+  text-align: center;
+}
+
+/* ---------- Rolodex sections ---------- */
+.rolodex-section {
+  padding: 3rem 0 4rem;
+  position: relative;
+}
+
+.rolodex-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 1200px;
+  margin: 0 auto 1.5rem;
+  padding: 0 1.75rem;
+}
+
+.rolodex-header h2 {
+  font-family: var(--serif);
+  font-size: 1.6rem;
+  margin: 0;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+}
+
+.rolodex-controls { display: flex; gap: 0.6rem; }
+.rolodex-arrow {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  color: var(--cream);
+  font-size: 1.3rem;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.rolodex-arrow:hover { background: var(--gold-soft); transform: translateY(-2px); }
+
+.rolodex-track {
+  display: flex;
+  gap: 1.5rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 1.5rem 1.75rem 2.5rem;
+  perspective: 1600px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gold) transparent;
+}
+.rolodex-track::-webkit-scrollbar { height: 8px; }
+.rolodex-track::-webkit-scrollbar-thumb { background: var(--gold); border-radius: 4px; }
+.rolodex-track::-webkit-scrollbar-track { background: transparent; }
+
+.rolodex-main .rolodex-track { }
+.rolodex-secondary .rolodex-track { }
+
+.rolodex-card {
+  position: relative;
+  flex: 0 0 auto;
+  scroll-snap-align: center;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-md);
+  transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease, opacity 0.35s ease;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+
+.rolodex-main .rolodex-card {
+  width: min(64vw, 300px);
+  height: min(78vw, 380px);
+}
+.rolodex-secondary .rolodex-card {
+  width: min(50vw, 220px);
+  height: min(62vw, 270px);
+}
+
+.rolodex-card.is-center {
+  box-shadow: var(--shadow-lg);
+}
+
+.card-media {
+  position: absolute;
+  inset: 0;
+  background-color: #141210;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+/* Artwork is shown WHOLE: never cropped or zoomed to fill the card. A wide
+   painting sits in a tall card with dark space above and below it. */
+.card-media > .media-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  display: block;
+  user-select: none;
+}
+
+.card-upload {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  border: 1.5px dashed var(--card-border);
+  border-radius: var(--radius);
+  color: var(--cream-dim);
+  cursor: pointer;
+  background: linear-gradient(160deg, rgba(255,255,255,0.03), rgba(0,0,0,0.15));
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+  text-align: center;
+  padding: 1rem;
+}
+.card-upload:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-soft);
+}
+.card-upload .plus {
+  font-family: var(--serif);
+  font-size: 2rem;
+  line-height: 1;
+}
+.card-upload small { font-size: 0.75rem; letter-spacing: 0.03em; }
+.rolodex-card input[type="file"] { display: none; }
+
+.card-remove {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(13, 12, 11, 0.75);
+  color: var(--cream);
+  font-size: 1rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  z-index: 2;
+}
+.rolodex-card:hover .card-remove { opacity: 1; }
+
+.card-index {
+  position: absolute;
+  bottom: 0.6rem;
+  left: 0.75rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: var(--cream-dim);
+  text-transform: uppercase;
+  z-index: 2;
+  pointer-events: none;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.6);
+}
+
+/* ---------- Content sections ---------- */
+.content-section {
+  padding: 3rem 1.75rem 5rem;
+  display: flex;
+  justify-content: center;
+}
+
+.content-card {
+  width: 100%;
+  max-width: 1080px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  padding: 2.5rem;
+  /* No backdrop-filter: the page background is already blurred once
+     scrolled, and blurring it again under every card made scrolling stutter
+     on phones and iPads. */
+  box-shadow: var(--shadow-lg);
+}
+
+.section-title {
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  margin: 0 0 0.5rem;
+  text-align: center;
+}
+.section-subtitle {
+  text-align: center;
+  color: var(--cream-dim);
+  margin: 0 0 2.5rem;
+  font-size: 0.95rem;
+}
+
+/* Bio */
+.bio-card {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 2.5rem;
+  align-items: start;
+}
+.bio-photo {
+  width: 100%;
+  aspect-ratio: 3/4;
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgba(200,168,105,0.18), rgba(0,0,0,0.3));
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--card-border);
+}
+.bio-text h2 {
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  margin: 0 0 1rem;
+}
+.bio-text p {
+  color: var(--cream-dim);
+  margin: 0 0 1rem;
+  font-size: 1rem;
+}
+
+/* Pricing */
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.75rem;
+}
+
+/* Bookable services (Purchase a Demo / On-site Carving). Two cards, each with a
+   description, a required-deposit box, and a CTA that opens the inquiry form. */
+.offerings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.75rem;
+  margin-top: 1.75rem;
+}
+.offering-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.75rem;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  background: rgba(13, 12, 11, 0.35);
+}
+.offering-title {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  color: var(--gold);
+  margin: 0;
+}
+.offering-desc {
+  color: var(--cream-dim);
+  margin: 0;
+  line-height: 1.7;
+}
+.offering-deposit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--gold-soft);
+  border-radius: 10px;
+  background: var(--gold-soft);
+}
+.offering-deposit-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cream-dim);
+}
+.offering-deposit-amount {
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  color: var(--gold);
+}
+.offering-deposit-note {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+  color: var(--cream-dim);
+  line-height: 1.5;
+}
+/* What a service costs, when it has a set price (e.g. paint-alongs). */
+.offering-price {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.1rem;
+  color: var(--gold);
+}
+/* Tiered services (paint-alongs): name and price on one line, then what's included. */
+.offering-tiers { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.offering-tier { padding: 0.75rem 0.9rem; border: 1px solid var(--card-border); border-radius: 10px; }
+.offering-tier-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.offering-tier-name { font-family: var(--serif); font-size: 1.05rem; color: var(--cream); }
+.offering-tier-price { font-size: 0.9rem; color: var(--gold); font-weight: 600; }
+.offering-tier-detail { margin: 0.35rem 0 0; font-size: 0.9rem; color: var(--cream-dim); line-height: 1.5; }
+.offering-footnote { margin: 0; font-size: 0.82rem; color: var(--cream-dim); line-height: 1.5; }
+/* Insurance terms: a second line in the deposit box, set apart by a rule. */
+.offering-insurance {
+  margin-top: 0.35rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(200, 168, 105, 0.25);
+  color: var(--cream);
+}
+/* Push the CTA to the bottom so the two cards' buttons line up. */
+.offering-cta {
+  margin-top: auto;
+  align-self: flex-start;
+  text-decoration: none;
+}
+.pricing-category h3 {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  color: var(--gold);
+  margin: 0 0 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--card-border);
+}
+.pricing-tier {
+  padding: 1rem 0;
+  border-bottom: 1px dashed var(--card-border);
+}
+.pricing-tier:last-child { border-bottom: none; }
+.tier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 0.3rem;
+}
+.tier-name {
+  font-weight: 600;
+  font-size: 1rem;
+}
+.tier-price {
+  font-family: var(--serif);
+  color: var(--gold);
+  font-size: 1.05rem;
+}
+.tier-desc {
+  color: var(--cream-dim);
+  font-size: 0.9rem;
+  margin: 0;
+}
+.pricing-rate .tier-head { justify-content: center; }
+.rate-price {
+  font-size: 1.4rem;
+}
+.pricing-rate .tier-desc { text-align: center; }
+
+/* Available Now — paintings store, shown as a rolodex carousel */
+.available-intro {
+  text-align: center;
+  color: var(--cream-dim);
+  font-size: 0.95rem;
+  max-width: 640px;
+  margin: -0.5rem auto 0.5rem;
+  padding: 0 1.75rem;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+}
+/* Main gallery before any photos are added: a short note, not a blank. */
+.gallery-empty { margin-top: 0; }
+.gallery-empty a { color: var(--gold); }
+
+/* Trust cue shown just above a store carousel — quieter than the intro, with a
+   subtle lock glyph to read as a security reassurance at the point of sale. */
+.store-trust {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.4rem;
+  text-align: center;
+  color: var(--cream);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 0 1.75rem;
+  opacity: 0.92;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+}
+.store-trust::before {
+  content: "\1F512"; /* 🔒 */
+  font-size: 0.8em;
+  opacity: 0.8;
+}
+/* A store card is a rolodex card that stacks a large photo over a caption
+   (title / price / buy), instead of the pure-photo gallery card. */
+.piece-slide {
+  display: flex;
+  flex-direction: column;
+  width: min(78vw, 340px);
+  height: auto;
+}
+.piece-slide .card-media {
+  position: relative;
+  inset: auto;
+  height: min(86vw, 340px);
+  flex: 0 0 auto;
+  cursor: zoom-in;
+}
+.piece-slide .card-media.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  color: var(--cream-dim);
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+  background: linear-gradient(160deg, rgba(200,168,105,0.14), rgba(0,0,0,0.35));
+}
+@media (min-width: 900px) {
+  .available-section .piece-slide { width: 320px; }
+  .available-section .piece-slide .card-media { height: 320px; }
+}
+.piece-ribbon {
+  position: absolute;
+  top: 0.9rem;
+  right: -2.4rem;
+  transform: rotate(35deg);
+  background: var(--ink);
+  color: var(--gold);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 0.3rem 2.6rem;
+  border: 1px solid var(--gold-deep);
+}
+.piece-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 1.1rem 1.2rem 1.3rem;
+  flex: 1;
+}
+.piece-title {
+  font-family: var(--serif);
+  font-size: 1.2rem;
+  margin: 0;
+}
+/* When a piece has its own detail page, its photo and title link to it. */
+a.piece-slide-media { display: block; cursor: pointer; }
+.piece-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+.piece-title-link:hover { color: var(--gold); }
+.piece-title-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
+.piece-meta {
+  color: var(--gold);
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0;
+}
+.piece-desc {
+  color: var(--cream-dim);
+  font-size: 0.9rem;
+  margin: 0.2rem 0 0;
+}
+.piece-foot {
+  margin-top: auto;
+  padding-top: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.piece-price {
+  font-family: var(--serif);
+  color: var(--gold);
+  font-size: 1.15rem;
+}
+.piece-buy { padding: 0.6rem 1.15rem; font-size: 0.9rem; }
+.piece-prints-link {
+  display: inline-block;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--gold);
+  text-decoration: none;
+}
+.piece-prints-link:hover { text-decoration: underline; }
+.purchase-banner a { color: var(--ink); font-weight: 600; }
+.piece-buy:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: rgba(255, 255, 255, 0.25);
+  color: var(--ink-dim);
+  box-shadow: none;
+  transform: none;
+}
+
+/* Purchase banner (post-Stripe redirect) */
+.purchase-banner {
+  position: sticky;
+  top: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 0.9rem 1.5rem;
+  font-size: 0.95rem;
+  text-align: center;
+  color: var(--ink);
+  background: var(--gold);
+  box-shadow: var(--shadow-md);
+}
+.purchase-banner.is-cancel { background: #e6d8b8; }
+.purchase-banner-close {
+  background: none;
+  border: none;
+  color: var(--ink);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Collaborator */
+.collab-card {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 2.5rem;
+  align-items: start;
+}
+.collab-photo {
+  width: 100%;
+  aspect-ratio: 1/1;
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgba(200,168,105,0.18), rgba(0,0,0,0.3));
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--card-border);
+}
+.collab-eyebrow {
+  font-size: 0.8rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin: 0 0 0.5rem;
+}
+.collab-text h2 {
+  font-family: var(--serif);
+  font-size: 1.7rem;
+  margin: 0 0 1rem;
+}
+.collab-bio {
+  color: var(--cream-dim);
+  margin: 0;
+  font-size: 1rem;
+}
+
+/* ---------- Mailing list signup ---------- */
+.signup-card { text-align: center; }
+.signup-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+  max-width: 520px;
+  margin: 0 auto;
+}
+.signup-form input[type="email"] {
+  flex: 1 1 240px;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  padding: 0.85rem 1.25rem;
+  color: var(--cream);
+  font-family: var(--sans);
+  font-size: 0.95rem;
+}
+.signup-form input[type="email"]::placeholder { color: var(--cream-dim); }
+.signup-form input[type="email"]:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+.signup-form .btn { flex: 0 0 auto; }
+/* Honeypot: kept in the DOM for bots, removed from view for people. */
+.signup-hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.signup-status { margin-top: 1rem; }
+
+/* ---------- Footer ---------- */
+.site-footer {
+  padding: 3rem 1.75rem 2.5rem;
+  border-top: 1px solid var(--card-border);
+  background: rgba(0, 0, 0, 0.35);
+}
+.footer-label {
+  text-align: center;
+  color: var(--cream-dim);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin: 0 0 1.5rem;
+}
+.sponsor-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-bottom: 2.5rem;
+}
+.sponsor-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.9rem 1.5rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  color: var(--cream-dim);
+  font-size: 0.85rem;
+  text-decoration: none;
+  min-width: 140px;
+  text-align: center;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+.sponsor-badge:hover { border-color: var(--gold); color: var(--gold); }
+.sponsor-badge img { max-height: 32px; }
+
+.footer-bottom {
+  text-align: center;
+  border-top: 1px solid var(--card-border);
+  padding-top: 1.75rem;
+}
+.footer-contact {
+  margin-bottom: 0.6rem;
+  font-size: 0.95rem;
+}
+.footer-contact a { color: var(--cream); text-decoration: none; }
+.footer-contact a:hover { color: var(--gold); }
+.footer-divider { margin: 0 0.6rem; color: var(--cream-dim); }
+.footer-copy { color: var(--cream-dim); font-size: 0.8rem; margin: 0 0 0.5rem; }
+.footer-admin { margin: 0; }
+.footer-admin a { color: var(--cream-dim); font-size: 0.75rem; text-decoration: underline; }
+.footer-admin a:hover { color: var(--gold); }
+
+/* ---------- Lightbox ---------- */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 4, 4, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 2rem;
+}
+.lightbox img {
+  max-width: 100%;
+  max-height: 90vh;
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+}
+.lightbox-close {
+  position: absolute;
+  top: 1.25rem;
+  right: 1.5rem;
+  background: none;
+  border: none;
+  color: var(--cream);
+  font-size: 2.2rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 720px) {
+  .form-row { grid-template-columns: 1fr; }
+  .bio-card { grid-template-columns: 1fr; }
+  .bio-photo { max-width: 220px; margin: 0 auto; }
+  .collab-card { grid-template-columns: 1fr; }
+  .collab-photo { max-width: 200px; margin: 0 auto; }
+  .hero-status { align-items: flex-start; }
+  .hero-sub { display: none; }
+  .hero-involve-label { display: none; }
+  .hero-projects { padding-top: 1.5rem; }
+  .hero-copy-tag { margin-bottom: 0.6rem; }
+  .hero-copy-blurb { margin-bottom: 1.1rem; }
+  .hero-controls { margin-top: 1.1rem; }
+  .hero-involve { margin-top: 1.1rem; padding-top: 1rem; }
+  .hero-involve .btn { padding: 0.55rem 0.85rem; font-size: 0.85rem; }
+  .hero-involve-links { gap: 0.45rem; }
+  .btn-icon .btn-icon-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .btn-icon { padding: 0.65rem 0.8rem; }
+  .content-card { padding: 1.75rem; }
+}
+
+@media (min-width: 900px) {
+  .rolodex-main .rolodex-card { width: 320px; height: 400px; }
+  .rolodex-secondary .rolodex-card { width: 230px; height: 280px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .hero-media-slide, .hero-copy, .hero-copy.is-active { transition: none; }
+  .btn, .rolodex-card, .rolodex-arrow { transition: none; }
+}
+
+/* Buy row: ship or pick up locally */
+.piece-buy-row { display: inline-flex; flex-wrap: wrap; gap: 0.45rem; }
+.pd-buy { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.pd-pickup-note { flex-basis: 100%; margin: 0; font-size: 0.88rem; opacity: 0.8; }
+
+/* No project slides yet (a new site): a plain banner with the name, not a
+   full-screen empty frame. */
+.hero.hero-plain { min-height: 0; padding-bottom: 2rem; }
+.hero.hero-plain .hero-media, .hero.hero-plain .hero-projects { display: none; }

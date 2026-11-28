@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>{{site.windowTitle}}</title>
+  <meta name="description" content="{{site.windowDescription}}" />
+  <!-- The QR code in the studio window points here. The home page is the one
+       for search; this one is for people standing on the sidewalk. -->
+  <meta name="robots" content="noindex, follow" />
+  <link rel="canonical" href="{{site.url}}/" />
+  <meta name="theme-color" content="#0d0c0b" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23151312'/%3E%3Ctext x='50' y='66' font-size='55' text-anchor='middle' fill='%23c8a869' font-family='Georgia,serif'%3E{{site.initials}}%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://{{site.blobHost}}" crossorigin>
+  <link rel="preload" href="/api/gallery" as="fetch" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/window.css" />
+  <link rel="stylesheet" href="/css/swipe.css" />
+  <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body class="win">
+  <!-- 1. Art first: the very first screen is a piece of real work, shown
+       whole (never cropped or zoomed), with the words below it on dark
+       ground so they're always readable. -->
+  <header class="win-hero" id="top">
+    <div class="win-hero-frame">
+      <img class="win-hero-img" id="hero-img" alt="" fetchpriority="high" decoding="async" hidden />
+    </div>
+    <div class="win-hero-text">
+      <p class="win-eyebrow">{{site.name}} · {{site.place}}</p>
+      <h1>Happy holidays!</h1>
+      <p class="win-note">I hope everyone has had a great year. I’m excited to spend this winter keeping up on the paintings, and to keep immortalizing the pets and people you love.</p>
+      <p class="win-sign">— {{site.owner}}</p>
+      <a class="win-down" href="#layers">Take a look around <span aria-hidden="true">↓</span></a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Featured near the top: paint-alongs, with a "great gift idea" burst.
+         Filled from js/config.js (the same tiers and prices as the home
+         page) by js/window.js; stays hidden if that offering is removed. -->
+    <section class="win-feature" id="paint-along" aria-labelledby="paint-along-heading" hidden>
+      <div class="win-burst" aria-hidden="true"><span>Great gift idea!</span></div>
+      <p class="win-kicker">Paint with me</p>
+      <h2 id="paint-along-heading"></h2>
+      <p class="win-feature-desc"></p>
+      <ul class="win-tiers"></ul>
+      <p class="win-feature-note"></p>
+      <p class="win-feature-deposit"></p>
+      <div class="win-actions">
+        <a class="win-btn" href="/?book=paintalong#intake-form">Book a paint-along</a>
+        <a class="win-btn win-btn-quiet" href="/gift">Give one as a gift</a>
+      </div>
+    </section>
+
+    <!-- 2. The layers, named up front so it reads as more than one thing. -->
+    <section class="win-layers" id="layers" aria-labelledby="layers-heading">
+      <h2 id="layers-heading">What I make</h2>
+      <nav class="win-chips" id="chips" aria-label="Jump to"></nav>
+    </section>
+
+    <div id="sections"></div>
+
+    <!-- A painting from sketch to finished. Photos come from the "Watch it
+         happen" gallery in /admin; until that has photos, the four below. -->
+    <section class="win-section" id="process" aria-labelledby="process-heading">
+      <p class="win-kicker">Watch it happen</p>
+      <h2 id="process-heading">From sketch to finished</h2>
+      <p>One family portrait, start to finish. Swipe through.</p>
+      <div class="win-strip win-strip-process" id="strip-process"></div>
+      <div class="win-actions">
+        <a class="win-btn" href="/#inquire">Start a commission</a>
+      </div>
+    </section>
+
+    <!-- 3. Make something new: commissions and live carving. -->
+    <section class="win-section win-make" id="commission" aria-labelledby="commission-heading">
+      <p class="win-kicker">Made for you</p>
+      <h2 id="commission-heading">Your pet or your person, painted</h2>
+      <p>Send me a photo of who you’d like painted and we’ll talk it through. Carvings can be commissioned too.</p>
+      <div class="win-actions">
+        <a class="win-btn" href="/#inquire">Start a commission</a>
+        <a class="win-link" href="/#pricing">How pricing works</a>
+      </div>
+    </section>
+
+    <section class="win-section win-make" id="demos" aria-labelledby="demos-heading">
+      <p class="win-kicker">At your event</p>
+      <h2 id="demos-heading">Carving demos &amp; on-site carving</h2>
+      <p>Book a carving demo, or have me carve on site at your event or business.</p>
+      <div class="win-actions">
+        <a class="win-link" href="/#offerings">Demos &amp; on-site carving</a>
+      </div>
+    </section>
+
+    <!-- 4. And only then, gently: giving it. -->
+    <section class="win-gift" id="gift" aria-labelledby="gift-heading">
+      <p class="win-kicker">Giving this year?</p>
+      <h2 id="gift-heading">Let them pick</h2>
+      <p>A gift certificate works toward a finished piece, a commission of their own, a paint-along, or a carving demo. It’s delivered right away and never expires.</p>
+      <div class="win-actions">
+        <a class="win-btn" href="/gift">Give a gift certificate</a>
+        <a class="win-link" href="#contact">Or ask me to help you choose</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="win-foot" id="contact">
+    <p class="win-foot-name">{{site.name}}</p>
+    <div class="win-foot-actions">
+      <a class="win-btn win-btn-quiet" href="tel:{{contact.phone}}">Call {{contact.phoneDisplay}}</a>
+      <a class="win-btn win-btn-quiet" href="mailto:{{contact.email}}">Email</a>
+    </div>
+    <a class="win-link" href="/">Visit the full studio site →</a>
+  </footer>
+
+  <script src="/js/config.js" defer></script>
+  <script src="/js/window.js" defer></script>
+  <script src="/js/swipe-arrows.js" defer></script>
+</body>
+</html>

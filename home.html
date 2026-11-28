@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{site.name}} — {{site.tagline}}</title>
+  <meta name="description" content="{{site.description}}" />
+  <meta name="author" content="{{site.name}}" />
+  <meta name="keywords" content="{{site.keywords}}" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="{{site.url}}/" />
+
+  <!-- Local SEO: help maps/search associate the studio with {{site.placeShort}}. -->
+  <meta name="geo.region" content="{{site.geoRegion}}" />
+  <meta name="geo.placename" content="{{site.place}}" />
+
+  <!-- Open Graph (Facebook, iMessage, LinkedIn, etc.) -->
+  <meta property="og:title" content="{{site.name}} — {{site.tagline}}" />
+  <meta property="og:description" content="{{site.shortDescription}}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="{{site.url}}/" />
+  <meta property="og:site_name" content="{{site.name}}" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:image" content="{{site.url}}/{{site.shareImage}}" />
+  <meta property="og:image:alt" content="{{site.shareImageAlt}}" />
+
+  <!-- Twitter / X card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{{site.name}} — {{site.tagline}}" />
+  <meta name="twitter:description" content="{{site.shortDescription}}" />
+  <meta name="twitter:image" content="{{site.url}}/{{site.shareImage}}" />
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23151312'/%3E%3Ctext x='50' y='66' font-size='55' text-anchor='middle' fill='%23c8a869' font-family='Georgia,serif'%3E{{site.initials}}%3C/text%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- Warm up the connection to the photo host (Vercel Blob) so gallery/store
+       images fetch faster, and preload the full-screen background (the biggest
+       first-paint asset). -->
+  <link rel="preconnect" href="https://{{site.blobHost}}" crossorigin>
+  <link rel="preload" as="image" href="{{site.shareImage}}" fetchpriority="high" />
+
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/swipe.css" />
+
+  <!-- Structured data (JSON-LD). This is STATIC so search engines and AI answer
+       engines read the artist's identity, location, and disciplines without
+       running the page's JavaScript (the visible bio/pricing are rendered
+       client-side from js/config.js). Keep the summary here roughly in sync
+       with the bio in js/config.js. -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Person",
+        "@id": "{{json:site.url}}/#person",
+        "name": "{{json:site.name}}",
+        "jobTitle": "{{json:site.role}}",
+        "description": "{{json:site.about}}",
+        "url": "{{json:site.url}}/",
+        "image": "{{json:site.url}}/{{json:site.shareImage}}",
+        "email": "{{json:contact.email}}",
+        "telephone": "{{json:contact.phoneIntl}}",
+        "knowsAbout": [{{jsonlist:site.skills}}],
+        "address": {
+          "@type": "PostalAddress",
+          "addressLocality": "{{json:site.city}}",
+          "addressRegion": "{{json:site.region}}",
+          "addressCountry": "{{json:site.country}}"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "{{json:site.url}}/#website",
+        "url": "{{json:site.url}}/",
+        "name": "{{json:site.name}}",
+        "description": "{{json:site.websiteDescription}}",
+        "publisher": { "@id": "{{json:site.url}}/#person" },
+        "inLanguage": "en-US"
+      }
+    ]
+  }
+  </script>
+
+  <!-- Vercel Web Analytics (privacy-friendly, cookieless page views). Starts
+       collecting only once Web Analytics is enabled for this project in the
+       Vercel dashboard; the script 404s harmlessly until then. -->
+  <script defer src="/_vercel/insights/script.js"></script>
+  <!-- If a resized photo ever fails, show the original instead. -->
+  <script>document.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.full&&t.src!==t.dataset.full){t.removeAttribute('srcset');t.src=t.dataset.full;}},true);</script>
+</head>
+<body>
+
+  <!-- STATIC CONTENT: this file ships with real text, links, prices, and a
+       gallery baked in (between the @name / /@name comment markers and in
+       the id'd elements), so the page fully works even if JavaScript or the server
+       function never runs. The content comes from js/config.js — after
+       editing config.js, run `npm run sync-static` to refresh it here.
+       api/home.js also refreshes it on every request with the live /admin
+       photos, and js/main.js refreshes it in the browser. -->
+
+  <div id="bg-layer" aria-hidden="true"></div>
+  <div id="bg-scrim" aria-hidden="true"></div>
+  <div id="bg-scrim-dark" aria-hidden="true"></div>
+
+  <a class="skip-link" href="#inquire">Skip to contact form</a>
+
+  <!-- Shown after returning from Stripe checkout (?purchase=success|cancel) -->
+  <div class="purchase-banner" id="purchase-banner" role="status" hidden>
+    <span id="purchase-banner-text"></span>
+    <button type="button" class="purchase-banner-close" id="purchase-banner-close" aria-label="Dismiss">&times;</button>
+  </div>
+
+  <!-- ============ HERO: CURRENT PROJECTS SLIDESHOW ============
+       Full-screen photo slideshow with each project's text overlaid. Slides
+       are managed from /admin → "Current Projects" (photo, tag, title, blurb,
+       button). Until any are added there, the fallback slides in js/config.js
+       (`projects.slides`) are shown. api/home.js prerenders the slides into
+       #hero-media / #hero-copies; js/main.js animates them. -->
+  <header class="hero hero-plain" id="top">
+    <div class="hero-media" id="hero-media" aria-hidden="true"><!--@hero-media--><!--/@hero-media--></div>
+
+    <div class="hero-top">
+      <div class="hero-brand">
+        <h1 class="hero-heading" id="hero-heading">My Studio</h1>
+        <p class="hero-discipline" id="hero-subheading"></p>
+      </div>
+      <div class="hero-status">
+        <div class="books-open" id="hero-availability" role="status" hidden>
+          <span class="dot" aria-hidden="true"></span>
+          <span class="books-open-label" id="availability-label"></span>
+        </div>
+        <p class="hero-sub" id="availability-subtext"></p>
+      </div>
+    </div>
+
+    <section class="hero-projects" id="hero-projects" aria-roledescription="carousel" aria-label="Current projects">
+      <div class="hero-copies" id="hero-copies" aria-live="off"><!--@hero-copies--><!--/@hero-copies--></div>
+      <div class="hero-controls" id="hero-controls" hidden>
+        <button type="button" class="hero-ctrl" id="hero-prev" aria-label="Previous project">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="hero-dots" id="hero-dots" role="group" aria-label="Choose a project"></div>
+        <button type="button" class="hero-ctrl" id="hero-next" aria-label="Next project">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <button type="button" class="hero-ctrl" id="hero-pause" aria-label="Pause slideshow" aria-pressed="false">
+          <svg class="icon-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          <svg class="icon-play" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Always-visible ways to get involved and follow along. Edit the
+         labels/links right here; Instagram appears once contact.instagram is
+         set in js/config.js. -->
+    <nav class="hero-involve" aria-label="Get involved and follow">
+      <p class="hero-involve-label">{{text.involveLabel}}</p>
+      <div class="hero-involve-links">
+        <a class="btn btn-primary" href="#inquire">{{text.ctaCommission}}</a>
+        <a class="btn btn-ghost" href="#gallery">{{text.ctaSeeWork}}</a>
+        <a class="btn btn-ghost" id="hero-offerings-link" href="#offerings" hidden>{{text.ctaOfferings}}</a>
+        <a class="btn btn-ghost" href="/gift">{{text.ctaGift}}</a>
+        <a class="btn btn-ghost" href="#signup">Get updates</a>
+        <a class="btn btn-ghost" id="hero-instagram" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>
+          Follow
+        </a>
+        <span class="hero-involve-contact">
+        <a class="btn btn-icon" id="call-btn" href="#" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.63 2.63a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.45-1.2a2 2 0 0 1 2.11-.45c.85.3 1.73.51 2.63.63A2 2 0 0 1 22 16.92z"/></svg>
+          <span class="btn-icon-text">Call</span>
+        </a>
+        <a class="btn btn-icon" id="email-btn" href="#" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 6l-10 7L2 6"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg>
+          <span class="btn-icon-text">Email</span>
+        </a>
+        </span>
+      </div>
+    </nav>
+  </header>
+
+  <!-- ============ SCULPTURES (populated from js/main.js) ============ -->
+  <section class="rolodex-section available-section" id="sculptures" hidden>
+    <div class="rolodex-header">
+      <h2 id="sculptures-heading"></h2>
+      <div class="rolodex-controls">
+        <button class="rolodex-arrow" data-dir="-1" aria-label="Scroll sculptures left">‹</button>
+        <button class="rolodex-arrow" data-dir="1" aria-label="Scroll sculptures right">›</button>
+      </div>
+    </div>
+    <p class="available-intro" id="sculptures-intro"></p>
+    <div class="rolodex-track" id="sculptures-track" tabindex="0" aria-label="Sculptures carousel"></div>
+  </section>
+
+  <!-- ============ GALLERY: FEATURED WORK ============
+       Photos added in /admin → "Featured Work". Until there are any, it shows
+       the other photos of finished work on the site (see js/gallery.js), so
+       it's never empty. -->
+  <section class="rolodex-section rolodex-main" id="gallery" data-gallery="featured"><!--@gallery-featured--><div class="rolodex-header"><h2>Featured Work</h2></div><p class="available-intro gallery-empty">New photos of the work are on their way. In the meantime, <a href="#inquire">ask about a piece</a> or <a href="#signup">get a note</a> when new work is posted.</p><!--/@gallery-featured--></section>
+
+  <!-- ============ AVAILABLE NOW (populated from js/main.js) ============ -->
+  <section class="rolodex-section available-section" id="available" hidden>
+    <div class="rolodex-header">
+      <h2 id="available-heading"></h2>
+      <div class="rolodex-controls">
+        <button class="rolodex-arrow" data-dir="-1" aria-label="Scroll available work left">‹</button>
+        <button class="rolodex-arrow" data-dir="1" aria-label="Scroll available work right">›</button>
+      </div>
+    </div>
+    <p class="available-intro" id="available-intro"></p>
+    <div class="rolodex-track" id="available-track" tabindex="0" aria-label="Available work carousel"></div>
+  </section>
+
+  <section class="rolodex-section rolodex-secondary" data-gallery="studio" hidden></section>
+
+  <!-- ============ BIO ============ -->
+  <section class="content-section bio-section" id="bio" hidden>
+    <div class="content-card bio-card">
+      <div class="bio-photo" id="bio-photo" aria-hidden="true"></div>
+      <div class="bio-text">
+        <h2 id="bio-heading">About</h2>
+        <div id="bio-paragraphs"><!--@bio-paragraphs--><!--/@bio-paragraphs--></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PRICING ============ -->
+  <section class="content-section pricing-section" id="pricing" hidden>
+    <div class="content-card">
+      <h2 class="section-title">{{text.pricingTitle}}</h2>
+      <p class="section-subtitle" id="pricing-note"></p>
+      <div class="pricing-grid" id="pricing-grid"><!--@pricing-grid--><!--/@pricing-grid--></div>
+    </div>
+  </section>
+
+  <!-- ============ BOOKABLE SERVICES (demos + on-site) ============ -->
+  <section class="content-section offerings-section" id="offerings" hidden>
+    <div class="content-card">
+      <h2 class="section-title" id="offerings-heading">Classes &amp; Events</h2>
+      <div class="offerings-grid" id="offerings-grid"><!--@offerings-grid--><!--/@offerings-grid--></div>
+    </div>
+  </section>
+
+  <!-- ============ COMMISSION INQUIRY ============ -->
+  <section class="content-section inquire-section" id="inquire">
+    <div class="content-card inquire-card">
+      <h2 class="section-title">{{text.inquiryTitle}}</h2>
+      <p class="section-subtitle">{{text.inquiryIntro}}</p>
+      <form class="intake-form" id="intake-form" novalidate>
+        <div class="form-row">
+          <div class="field">
+            <label for="f-name">Name</label>
+            <input type="text" id="f-name" name="name" autocomplete="name" required />
+          </div>
+          <div class="field">
+            <label for="f-email">Email</label>
+            <input type="email" id="f-email" name="email" autocomplete="email" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="f-phone">Phone <span class="optional">(optional)</span></label>
+          <input type="tel" id="f-phone" name="phone" autocomplete="tel" />
+        </div>
+        <div class="field">
+          <label for="f-message">{{text.inquiryMessageLabel}}</label>
+          <textarea id="f-message" name="message" rows="4" placeholder="{{text.inquiryMessagePlaceholder}}"></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-submit">{{text.inquiryButton}}</button>
+        <p class="form-status" id="form-status" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ MY STONES GALLERY ============ -->
+  <section class="rolodex-section rolodex-secondary" data-gallery="stones" hidden></section>
+
+  <!-- ============ COLLABORATOR ============ -->
+  <section class="content-section collab-section" id="collaborator" hidden>
+    <div class="content-card collab-card">
+      <div class="collab-photo" id="collab-photo" aria-hidden="true"></div>
+      <div class="collab-text">
+        <p class="collab-eyebrow" id="collab-eyebrow">Collaborator</p>
+        <h2 id="collab-headline"></h2>
+        <p class="collab-bio" id="collab-bio"></p>
+      </div>
+    </div>
+  </section>
+  <section class="rolodex-section rolodex-secondary" data-gallery="silverRings" hidden></section>
+
+  <!-- ============ MAILING LIST ============ -->
+  <section class="content-section signup-section" id="signup">
+    <div class="content-card signup-card">
+      <h2 class="section-title">{{text.signupTitle}}</h2>
+      <p class="section-subtitle">{{text.signupIntro}}</p>
+      <form class="signup-form" id="signup-form" novalidate>
+        <input type="email" id="signup-email" name="email" placeholder="you@example.com" autocomplete="email" aria-label="Email address" required />
+        <!-- Honeypot: real people never see or fill this; bots do. -->
+        <input type="text" class="signup-hp" id="signup-hp" name="company" tabindex="-1" autocomplete="off" aria-hidden="true" />
+        <button type="submit" class="btn btn-primary">{{text.signupButton}}</button>
+      </form>
+      <p class="form-status signup-status" id="signup-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="site-footer">
+    <div class="footer-sponsors" id="footer-sponsors" hidden>
+      <p class="footer-label">Proudly supported by</p>
+      <div class="sponsor-row" id="sponsor-row"></div>
+    </div>
+    <div class="footer-bottom">
+      <div class="footer-contact">
+        <a id="footer-email" href="#" hidden></a>
+        <span class="footer-divider" id="footer-email-divider" hidden>·</span>
+        <a id="footer-phone" href="#" hidden></a>
+        <span class="footer-divider" id="footer-instagram-divider" hidden>·</span>
+        <a id="footer-instagram" href="#" target="_blank" rel="noopener noreferrer" hidden>Instagram</a>
+        <span class="footer-divider" id="footer-phone-divider" hidden>·</span>
+        <a href="/gift">Gift certificates</a>
+      </div>
+      <p class="footer-copy">© <span id="footer-year"></span> {{site.name}}. All rights reserved.</p>
+    </div>
+  </footer>
+
+  <!-- Lightbox for viewing rolodex photos larger -->
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lightbox-close" id="lightbox-close" aria-label="Close image viewer">&times;</button>
+    <img id="lightbox-img" alt="" />
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/projects.js"></script>
+  <script src="js/gallery.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/swipe-arrows.js"></script>
+</body>
+</html>

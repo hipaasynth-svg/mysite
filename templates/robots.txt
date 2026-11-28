@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin.html
+# The home page loads its for-sale paintings (and their links to each
+# /piece/ page) from /api/gallery. Google obeys robots.txt when it fetches
+# that data to render the page, so it must be allowed or the paintings are
+# invisible to search. The rest of /api/ stays out of search results.
+Allow: /api/gallery
+Disallow: /api/
+
+Sitemap: {{site.url}}/sitemap.xml

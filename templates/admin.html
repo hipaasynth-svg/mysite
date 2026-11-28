@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <!-- "Add to Home Screen" opens admin like an app. -->
+  <link rel="manifest" href="/admin.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Studio" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0d0c0b" />
+  <link rel="apple-touch-icon" href="/assets/images/studio-icon-180.png" />
+  <title>Studio Admin — {{site.name}}</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/admin.css" />
+</head>
+<body class="admin-body">
+
+  <!-- ============ PASSWORD GATE ============ -->
+  <div class="admin-gate" id="admin-gate">
+    <form class="admin-gate-card" id="gate-form">
+      <h1>Studio Admin</h1>
+      <p>Enter the admin password to continue.</p>
+      <input type="password" id="gate-password" autocomplete="current-password" placeholder="Password" required />
+      <button type="submit" class="btn btn-primary">Enter</button>
+      <p class="admin-gate-status" id="gate-status" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+
+  <!-- ============ DASHBOARD ============ -->
+  <div class="admin-dashboard" id="admin-dashboard" hidden>
+    <header class="admin-header">
+      <h1>Studio Admin</h1>
+      <div class="admin-header-actions">
+        <a href="/" class="admin-link">View site</a>
+        <button type="button" class="btn btn-secondary" id="logout-btn">Log out</button>
+      </div>
+    </header>
+
+    <p class="admin-help">
+      Pick a section above, make your changes, then hit <strong>Save Changes</strong>.
+      Nothing visitors see updates until you save, and it shows on the live site
+      within about a minute.
+    </p>
+
+    <section class="admin-section" id="admin-gifts">
+      <h2>Gift Certificates</h2>
+      <p class="admin-section-help">
+        When someone shows you a gift certificate, type its code here to see
+        its value and what's left, then record how much they're using. Every
+        sale and redemption is also kept on the payment in your Stripe
+        Dashboard. You get an email for each new certificate sold. If a
+        payment was <strong>refunded or disputed</strong> it shows here —
+        don't redeem a disputed certificate.
+        Sales page: <a href="/gift" target="_blank" rel="noopener">/gift</a>
+      </p>
+      <form class="admin-gift-form" id="gift-lookup-form">
+        <input type="text" id="gift-code-input" placeholder="CC-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" aria-label="Gift certificate code" />
+        <button type="submit" class="btn btn-secondary">Look up</button>
+      </form>
+      <div class="admin-gift-result" id="gift-result" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="admin-section" id="admin-inventory">
+      <h2>Inventory &amp; Sales</h2>
+      <p class="admin-section-help">
+        What's on hand comes from the pieces below. Sales are read live from
+        Stripe, the one record of every payment. Sales from any other site on
+        the same Stripe account are left out here. <strong>Sales tax collected
+        belongs to the state</strong>; it's shown so you can file. Print sales
+        are before Printful's charge for making them.
+        <a href="/tag?all=1" target="_blank" rel="noopener">Print price tags for everything available</a>
+      </p>
+      <div class="admin-inv" id="inventory-summary"></div>
+      <div class="admin-fin-controls">
+        <label>Year <select id="fin-year"></select></label>
+        <button type="button" class="btn btn-secondary" id="fin-load">Load sales from Stripe</button>
+        <button type="button" class="btn btn-secondary" id="fin-csv" hidden>Download CSV</button>
+      </div>
+      <p class="admin-fin-status" id="fin-status" role="status" aria-live="polite"></p>
+      <div id="fin-result"></div>
+    </section>
+
+    <section class="admin-section" id="admin-projects">
+      <h2>Current Projects (Home Page Slideshow)</h2>
+      <p class="admin-section-help">
+        The full-screen slideshow at the very <strong>top</strong> of the home
+        page. Each slide is a <strong>photo</strong> with your project's text
+        on top of it — up to 8. Add a photo to create a slide, then fill in a
+        short <em>tag</em> (e.g. "In progress"), a <em>title</em>, a sentence or
+        two, and what the button should say. Leave <em>Button link</em> blank
+        and the button opens your inquiry form with the project's name already
+        filled in. Use ↑ ↓ to change the order. Wide (landscape) photos look
+        best; text sits on the lower-left, so keep the subject clear of that
+        corner. Until you add a slide here, the default slides are shown.
+      </p>
+      <div class="admin-paintings-grid" id="projects-editor"></div>
+    </section>
+
+    <section class="admin-section" id="admin-sculptures">
+      <h2>Sculptures</h2>
+      <p class="admin-section-help">
+        Finished sculptures for sale, newest first, shown as a carousel at the
+        <strong>top</strong> of the home page. For each piece just add a
+        <strong>photo</strong> and a <strong>price</strong> — that's enough for
+        the Buy button to charge that price through Stripe checkout. (The
+        Advanced Stripe options are optional overrides.) Set a piece to
+        <em>Sold</em> to show a Sold ribbon and turn off buying.
+        <strong>Tip:</strong> filling in the <em>Dimensions</em> (and medium)
+        helps a buyer know exactly what they're getting and cuts down on
+        "will it fit?" questions.
+      </p>
+      <div class="admin-paintings-grid" id="sculptures-editor"></div>
+    </section>
+
+    <section class="admin-section" id="admin-paintings">
+      <h2>Paintings for Sale</h2>
+      <p class="admin-section-help">
+        Finished pieces for sale, newest first, shown as a carousel on the home page.
+        For each piece just add a <strong>photo</strong> and a <strong>price</strong> —
+        that's enough for the Buy button to charge that price through Stripe
+        checkout. (The Advanced Stripe options are optional overrides.) Set a
+        piece to <em>Sold</em> to show a Sold ribbon and turn off buying.
+        <strong>Tip:</strong> adding the <em>Medium</em> (e.g. acrylic vs. oil)
+        and <em>Dimensions</em> helps a buyer know exactly what they're getting.
+      </p>
+      <div class="admin-paintings-grid" id="paintings-editor"></div>
+    </section>
+
+    <section class="admin-section" id="admin-background">
+      <h2>Background Slideshow</h2>
+      <p class="admin-section-help">Up to 20 full-screen photos that cross-fade behind the site. With one photo it just shows that photo; with none, the default background is used.</p>
+      <div class="admin-photo-grid" id="background-grid"></div>
+    </section>
+
+    <section class="admin-section" id="admin-bio">
+      <h2>Artist Bio Photo</h2>
+      <p class="admin-section-help">Shown next to your bio text. Optional — leave empty to hide it.</p>
+      <div class="admin-photo-slot admin-bio-slot" id="bio-photo-slot">
+        <div class="admin-photo-empty" id="bio-photo-empty">
+          <span class="plus">+</span>
+          <small>Upload Photo</small>
+          <input type="file" accept="image/*" id="bio-photo-input" />
+        </div>
+      </div>
+    </section>
+
+    <div id="admin-galleries"></div>
+
+    <section class="admin-section" id="admin-collaborator">
+      <h2>Collaborator</h2>
+      <p class="admin-section-help">Shown as its own section near the bottom of the site, above the Silver Rings gallery. Leave everything blank to hide it.</p>
+      <div class="admin-collab-grid">
+        <div class="admin-photo-slot" id="collab-photo-slot">
+          <div class="admin-photo-empty" id="collab-photo-empty">
+            <span class="plus">+</span>
+            <small>Upload Photo</small>
+            <input type="file" accept="image/*" id="collab-photo-input" />
+          </div>
+        </div>
+        <div class="admin-collab-fields">
+          <label>
+            Headline
+            <input type="text" id="collab-headline-input" placeholder="e.g. Silver work by Jane Doe" maxlength="200" />
+          </label>
+          <label>
+            Bio
+            <textarea id="collab-bio-input" rows="4" placeholder="A short bio for this collaborator" maxlength="2000"></textarea>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <div class="admin-save-bar">
+      <p class="admin-save-status" id="save-status" role="status" aria-live="polite"></p>
+      <button type="button" class="btn btn-primary admin-save-btn" id="save-btn">Save Changes</button>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/admin.js"></script>
+  <script src="js/admin-ops.js"></script>
+  <script src="js/admin-connections.js"></script>
+  <script src="js/admin-budget.js"></script>
+  <script src="js/admin-costs.js"></script>
+  <script src="js/admin-wizard.js"></script>
+  <script src="js/admin-agent.js"></script>
+  <script src="js/admin-tiles.js"></script>
+</body>
+</html>

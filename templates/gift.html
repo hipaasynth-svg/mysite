@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gift Certificates — {{site.name}}, Original Art in {{site.placeShort}}</title>
+  <meta name="description" content="{{site.giftDescription}}" />
+  <link rel="canonical" href="{{site.url}}/gift" />
+  <meta property="og:title" content="Gift Certificates — {{site.name}}" />
+  <meta property="og:description" content="Give original art: a digital gift certificate in any amount, delivered instantly. No expiration." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="{{site.url}}/gift" />
+  <meta property="og:image" content="{{site.url}}/{{site.shareImage}}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23151312'/%3E%3Ctext x='50' y='66' font-size='55' text-anchor='middle' fill='%23c8a869' font-family='Georgia,serif'%3E{{site.initials}}%3C/text%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/gift.css" />
+  <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body class="gift-body">
+  <div id="bg-layer" aria-hidden="true"></div>
+  <div id="bg-scrim" aria-hidden="true"></div>
+  <div id="bg-scrim-dark" aria-hidden="true" style="opacity:1"></div>
+
+  <header class="gift-nav">
+    <a class="gift-brand" href="/">{{site.name}}</a>
+    <a class="gift-back" href="/">← Back to the studio</a>
+  </header>
+
+  <main class="gift-main">
+    <div class="gift-banner" id="gift-banner" role="status" hidden></div>
+
+    <!-- ============ BUY ============ -->
+    <section class="gift-layout" id="gift-buy" aria-labelledby="gift-heading">
+      <div class="gift-pitch">
+        <p class="gift-eyebrow">Gift Certificates</p>
+        <h1 id="gift-heading">Give the gift of original art</h1>
+        <p class="gift-intro" id="gift-intro"></p>
+
+        <form class="gift-form" id="gift-form" novalidate>
+          <fieldset class="gift-amounts">
+            <legend>Choose an amount</legend>
+            <div class="gift-chips" id="gift-chips"></div>
+            <label class="gift-custom" for="gift-amount">
+              <span>Or enter your own</span>
+              <span class="gift-money">
+                <span aria-hidden="true">$</span>
+                <input type="text" id="gift-amount" name="amount" inputmode="numeric" autocomplete="off" aria-describedby="gift-amount-hint" />
+              </span>
+            </label>
+            <p class="gift-hint" id="gift-amount-hint"></p>
+          </fieldset>
+
+          <div class="gift-row">
+            <label class="gift-field" for="gift-to">To <span class="gift-opt">(optional)</span>
+              <input type="text" id="gift-to" name="to" maxlength="80" placeholder="Who it's for" autocomplete="off" />
+            </label>
+            <label class="gift-field" for="gift-from">From <span class="gift-opt">(optional)</span>
+              <input type="text" id="gift-from" name="from" maxlength="80" placeholder="Your name" autocomplete="name" />
+            </label>
+          </div>
+          <label class="gift-field" for="gift-message">Message <span class="gift-opt">(optional — printed on the certificate)</span>
+            <textarea id="gift-message" name="message" rows="3" maxlength="300" placeholder="Happy birthday! Pick something wild."></textarea>
+          </label>
+          <!-- Honeypot: hidden from people, filled by bots. -->
+          <input type="text" class="signup-hp" name="company" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+          <button type="submit" class="btn btn-primary gift-submit" id="gift-submit">Continue to secure checkout</button>
+          <p class="gift-status" id="gift-status" role="status" aria-live="polite"></p>
+          <p class="gift-secure">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            Card payment processed securely by Stripe. Your certificate appears right after payment.
+          </p>
+        </form>
+      </div>
+
+      <div class="gift-preview-wrap">
+        <p class="gift-preview-label" aria-hidden="true">Live preview</p>
+        <div class="certificate" id="gift-preview" aria-label="Certificate preview"></div>
+      </div>
+    </section>
+
+    <!-- ============ ISSUED (after checkout) ============ -->
+    <section class="gift-issued" id="gift-issued" hidden aria-labelledby="gift-issued-heading">
+      <p class="gift-eyebrow">Thank you</p>
+      <h1 id="gift-issued-heading">Your gift certificate is ready</h1>
+      <p class="gift-intro" id="gift-issued-intro">Print it, save it as a PDF, or forward it. The code is all the recipient needs — keep a copy for yourself too. A payment receipt is on its way to your email.</p>
+      <div class="certificate certificate-issued" id="gift-certificate"></div>
+      <div class="gift-actions" id="gift-actions">
+        <button type="button" class="btn btn-primary" id="gift-print">Print / Save as PDF</button>
+        <button type="button" class="btn btn-ghost" id="gift-copy">Copy code</button>
+        <a class="btn btn-ghost" id="gift-email" href="#">Email it to them</a>
+        <a class="btn btn-ghost" href="/gift">Buy another</a>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS ============ -->
+    <section class="gift-how" id="gift-how" aria-labelledby="gift-how-heading">
+      <h2 id="gift-how-heading">How it works</h2>
+      <ol class="gift-steps">
+        <li><span class="gift-step-n">1</span><h3>Pick an amount</h3><p>Any amount that fits — a preset or your own. Add who it's for and a note.</p></li>
+        <li><span class="gift-step-n">2</span><h3>Pay securely</h3><p>Checkout is handled by Stripe. Nothing is shipped and there's no waiting.</p></li>
+        <li><span class="gift-step-n">3</span><h3>Give it instantly</h3><p>Your certificate appears right away with a unique code — print it or forward it.</p></li>
+        <li><span class="gift-step-n">4</span><h3>They choose their art</h3><p>The recipient uses the code toward a commission, a finished piece, a paint-along, or a live demo, over as many purchases as they like.</p></li>
+      </ol>
+      <p class="gift-terms" id="gift-terms"></p>
+      <p class="gift-contact">Questions, a larger amount, or a lost code? <a id="gift-contact-email" href="mailto:{{contact.email}}">Email the studio</a>.</p>
+    </section>
+  </main>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/gift.js"></script>
+</body>
+</html>

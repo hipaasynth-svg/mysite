@@ -1,0 +1,144 @@
+{
+  "functions": {
+    "api/home.js": {
+      "includeFiles": "{home.html,js/config.js,js/projects.js,js/gallery.js}"
+    },
+    "api/gift.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/checkout.js": {
+      "includeFiles": "js/config.js",
+      "maxDuration": 30
+    },
+    "api/webhook.js": {
+      "includeFiles": "js/config.js",
+      "maxDuration": 60
+    },
+    "api/piece.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/studio.js": {
+      "includeFiles": "js/config.js",
+      "maxDuration": 60
+    },
+    "api/gallery.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/save.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/sitemap.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/subscribe.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/upload.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/verify.js": {
+      "includeFiles": "js/config.js"
+    },
+    "api/page.js": {
+      "includeFiles": "{templates/**,js/config.js}"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/home.html",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/admin.html",
+      "destination": "/admin",
+      "permanent": false
+    },
+    {
+      "source": "/gift.html",
+      "destination": "/gift",
+      "permanent": true
+    },
+    {
+      "source": "/tag.html",
+      "destination": "/tag",
+      "permanent": false
+    },
+    {
+      "source": "/window.html",
+      "destination": "/window",
+      "permanent": true
+    },
+    {
+      "source": "/templates/:path*",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/api/home"
+    },
+    {
+      "source": "/index.html",
+      "destination": "/api/home"
+    },
+    {
+      "source": "/piece/:slug",
+      "destination": "/api/piece?slug=:slug"
+    },
+    {
+      "source": "/buy/:slug",
+      "destination": "/api/checkout?buy=:slug"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/page?p=admin"
+    },
+    {
+      "source": "/gift",
+      "destination": "/api/page?p=gift"
+    },
+    {
+      "source": "/tag",
+      "destination": "/api/page?p=tag"
+    },
+    {
+      "source": "/window",
+      "destination": "/api/page?p=window"
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/api/page?p=robots"
+    }
+  ],
+  "images": {
+    "sizes": [
+      640,
+      1080,
+      1920
+    ],
+    "formats": [
+      "image/webp"
+    ],
+    "minimumCacheTTL": 86400,
+    "remotePatterns": [
+      {
+        "protocol": "https",
+        "hostname": "*.public.blob.vercel-storage.com",
+        "pathname": "/gallery/**"
+      }
+    ]
+  },
+  "crons": [
+    {
+      "path": "/api/studio?digest=1",
+      "schedule": "37 13 * * *"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+/* Edge arrows on every swipeable row of photos (js/swipe-arrows.js). */
+.swipe-wrap { position: relative; }
+/* /window strips run edge to edge on phones; the wrapper does that now. */
+.swipe-wrap-win { margin: 0 calc(-1 * var(--gutter, 16px)); }
+.swipe-wrap-win > .win-strip { margin: 0; }
+
+.swipe-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(200, 168, 105, 0.7);
+  background: rgba(13, 12, 11, 0.72);
+  color: #c8a869;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: opacity 0.2s ease, background 0.15s ease;
+}
+.swipe-arrow[hidden] { display: none; }
+.swipe-arrow:hover, .swipe-arrow:focus-visible { background: rgba(13, 12, 11, 0.92); outline: none; border-color: #c8a869; }
+.swipe-arrow-prev { left: 8px; }
+.swipe-arrow-next { right: 8px; }
+/* Until someone swipes or taps, the "more this way" arrow nudges gently. */
+.swipe-wrap:not(.swipe-used) .swipe-arrow-next { animation: swipe-nudge 1.8s ease-in-out 3; }
+@keyframes swipe-nudge { 50% { transform: translateX(5px); } }
+@media (min-width: 900px) {
+  .swipe-arrow { width: 52px; height: 52px; margin-top: -26px; }
+  .swipe-arrow-prev { left: 16px; }
+  .swipe-arrow-next { right: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-wrap:not(.swipe-used) .swipe-arrow-next { animation: none; }
+}

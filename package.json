@@ -1,0 +1,23 @@
+{
+  "name": "mysite",
+  "private": true,
+  "version": "1.7.0",
+  "type": "module",
+  "description": "A storefront and studio-admin for an artist or maker: gallery, checkout, prints, gift certificates, budgeting and an AI assistant. Everything about the business is set in js/config.js.",
+  "dependencies": {
+    "@vercel/blob": "2.9.0",
+    "nodemailer": "10.5.0",
+    "sharp": "0.34.5",
+    "stripe": "17.7.0"
+  },
+  "scripts": {
+    "sync-static": "node scripts/sync-static.mjs",
+    "check-static": "node scripts/sync-static.mjs --check",
+    "print-margins": "node scripts/print-margins.mjs",
+    "test": "node --import ./tests/register.mjs --test tests/*.test.mjs",
+    "check": "npm run check-static && npm test"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}
