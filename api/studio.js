@@ -22,6 +22,7 @@
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
 import { hasPriceToken, whoIs, matchesAdminPassword } from './_auth.js';
+import { pruneDownloadCopies } from './_prints.js';
 import { HELPER_STUDIO_ACTIONS, listHelpers, addHelper, updateHelper, removeHelper } from './_helpers.js';
 import { readManifest } from './_manifest.js';
 import { pieceEconomics, budgetReport, saveReceipt, readReceipt, setupStatus, setupConfirm, fixWebhook, loadVault, saveVault, connectionStatus, buildAlerts, vaultTotals, vaultKeySource, sendDigest } from './_studio-ops.js';
@@ -53,6 +54,8 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET' && req.query && req.query.digest) {
     if (!isCron(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    // Every morning: delete paid-download copies past their week (_prints.js).
+    await pruneDownloadCopies().catch((err) => console.error('download cleanup failed:', err && err.message));
     try {
       const last = Number(await getInternal('lastDigest')) || 0;
       if (Date.now() - last < 20 * 3600 * 1000) { res.status(200).json({ sent: false, reason: 'already sent today' }); return; }

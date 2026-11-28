@@ -15,7 +15,7 @@
 // guess, and the server finds it with list(). The manifest only records that a
 // scan exists and its pixel size (hasMaster, masterW, masterH).
 import crypto from 'node:crypto';
-import { list, del, put } from '@vercel/blob';
+import { list, del, put, copy, head } from '@vercel/blob';
 import { SITE_TAG } from './_gift.js';
 import { sendToStudio } from './_email.js';
 import { cleanCrop, centeredCrop, cropToPixels, printFileSize, enlargement } from '../js/print-prep-math.js';
@@ -77,6 +77,41 @@ export async function pruneMasters(pieceId, keepPathname) {
   const old = blobs.filter((b) => b.pathname !== keepPathname).map((b) => b.url);
   if (old.length) await del(old);
   return old.length;
+}
+
+// ------------------------------------------------------ paid download copies
+// A buyer never gets the scan's own address: it would work forever and for
+// anyone they shared it with, refunds included. Each purchase gets its own
+// copy at an address only the server can work out, and the daily job
+// (api/studio.js digest) deletes copies older than DOWNLOAD_COPY_DAYS. The
+// buyer's link from their receipt makes a fresh copy if theirs is gone, while
+// the purchase is still within its limits (api/checkout.js).
+export const DOWNLOAD_PREFIX = 'downloads/';
+export const DOWNLOAD_COPY_DAYS = 7;
+const copySecret = () => process.env.STUDIO_DATA_KEY || process.env.ADMIN_PASSWORD || process.env.STRIPE_SECRET_KEY || 'downloads';
+
+export async function purchaseCopy(sessionId, master) {
+  const ext = (String(master.pathname || master.url).match(/\.(jpe?g|png)(?:$|\?)/i) || [, 'jpg'])[1].toLowerCase();
+  const tag = crypto.createHmac('sha256', copySecret()).update(`download:${sessionId}`).digest('hex').slice(0, 48);
+  const path = `${DOWNLOAD_PREFIX}${tag}.${ext}`;
+  try {
+    const found = await head(path);
+    if (found) return found;
+  } catch { /* not made yet */ }
+  return copy(master.url, path, { access: 'public', addRandomSuffix: false });
+}
+
+export async function pruneDownloadCopies(days = DOWNLOAD_COPY_DAYS) {
+  const cutoff = Date.now() - days * 86400e3;
+  let removed = 0;
+  let cursor;
+  do {
+    const page = await list({ prefix: DOWNLOAD_PREFIX, limit: 1000, cursor });
+    const old = page.blobs.filter((b) => new Date(b.uploadedAt).getTime() < cutoff).map((b) => b.url);
+    if (old.length) { await del(old); removed += old.length; }
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  return removed;
 }
 
 // Email the studio inbox (Zoho Mail, or FormSubmit until Zoho is set up).

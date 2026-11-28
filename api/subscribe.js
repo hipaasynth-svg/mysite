@@ -13,6 +13,14 @@
 // site's public Blob store. Sending is done by api/_email.js (Zoho Mail, or
 // FormSubmit until Zoho is set up).
 import { sendToStudio, addToList } from './_email.js';
+import { allow } from './_ratelimit.js';
+import { siteInfo } from './_config.js';
+
+// Caps per internet address and per day (api/_ratelimit.js).
+const LIMITS = {
+  inquiry: { perIp: 5, perIpMs: 3600e3, total: 60, totalMs: 86400e3 },
+  signup: { perIp: 3, perIpMs: 3600e3, total: 100, totalMs: 86400e3 },
+};
 
 // Same permissive shape the client checks: something@something.tld.
 const EMAIL_RE = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
@@ -37,6 +45,12 @@ export default async function handler(req, res) {
   }
   if (honeypot) {
     res.status(200).json({ ok: true });
+    return;
+  }
+  const kind = req.query && req.query.kind === 'inquiry' ? 'inquiry' : 'signup';
+  if (!(await allow(req, kind, LIMITS[kind]))) {
+    const email = (() => { try { return siteInfo().email; } catch { return ''; } })();
+    res.status(429).json({ error: `We’ve had a lot of messages just now. Please try again later${email ? `, or email ${email}` : ''}.` });
     return;
   }
 

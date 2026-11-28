@@ -29,7 +29,7 @@ const OWNER = SITE.owner;
 import { findPiece, isBuyable, formatPrice, SITE_URL } from './_pieces.js';
 import { getSetting } from './_settings.js';
 import {
-  SITE_TAG, TAX_CODE_PRINT, TAX_CODE_DOWNLOAD, offersFor, findMaster, validPieceId, cropParam,
+  SITE_TAG, TAX_CODE_PRINT, TAX_CODE_DOWNLOAD, offersFor, findMaster, validPieceId, cropParam, purchaseCopy,
 } from './_prints.js';
 
 // "$1,200" -> 120000 (cents). Returns null if it can't be parsed to a usable
@@ -449,6 +449,8 @@ function page(res, status, heading, text) {
 }
 
 // GET /api/checkout?download=cs_… — hand a paid buyer their file.
+const DOWNLOAD_DAYS = 30;
+const MAX_DOWNLOADS = 5;
 async function deliverDownload(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
@@ -476,14 +478,29 @@ async function deliverDownload(req, res) {
       page(res, 410, 'This download is no longer available', 'The payment for it was refunded or disputed.');
       return;
     }
+    // The link from the receipt works for DOWNLOAD_DAYS after buying, up to
+    // MAX_DOWNLOADS times, so a shared link runs out. The count is kept on
+    // the payment itself in Stripe.
+    const boughtAt = Number(session.created || 0) * 1000;
+    if (boughtAt && Date.now() - boughtAt > DOWNLOAD_DAYS * 86400e3) {
+      page(res, 410, 'This download link has expired', `Links work for ${DOWNLOAD_DAYS} days after buying. Email the studio and we’ll send you a fresh one.`);
+      return;
+    }
+    const used = Number((pi && pi.metadata && pi.metadata.downloads) || 0);
+    if (used >= MAX_DOWNLOADS) {
+      page(res, 429, 'This download link has been used up', `Each link works ${MAX_DOWNLOADS} times. Email the studio and we’ll send you a fresh one.`);
+      return;
+    }
     const master = await findMaster(md.pieceId);
     if (!master) {
       page(res, 503, 'Your file is being prepared', 'Email the studio and we’ll send your file directly.');
       return;
     }
+    const file = await purchaseCopy(session.id, master);
+    if (pi && pi.id) await stripe.paymentIntents.update(pi.id, { metadata: { downloads: String(used + 1) } }).catch(() => {});
     // downloadUrl makes the browser save the file instead of opening it.
     res.statusCode = 302;
-    res.setHeader('Location', master.downloadUrl || master.url);
+    res.setHeader('Location', file.downloadUrl || file.url);
     res.end();
   } catch (err) {
     page(res, 500, 'Something went wrong', 'Please try the link again in a minute.');

@@ -17,7 +17,7 @@ export async function head(path) {
   if (faults.headErrors > 0) { faults.headErrors -= 1; throw new BlobError('Service unavailable'); }
   const b = store.get(path);
   if (!b) throw new BlobNotFoundError();
-  return { url: HOST + path, pathname: path, etag: b.etag, size: b.body.length };
+  return { url: HOST + path, pathname: path, etag: b.etag, size: b.body.length, downloadUrl: HOST + path + '?download=1', uploadedAt: b.at };
 }
 export async function put(path, body, opts = {}) {
   const cur = store.get(path);
@@ -27,11 +27,23 @@ export async function put(path, body, opts = {}) {
   }
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : String(body));
   etagN += 1;
-  store.set(path, { body: buf, etag: `"e${etagN}"` });
-  return { url: HOST + path, pathname: path };
+  store.set(path, { body: buf, etag: `"e${etagN}"`, at: opts.uploadedAt || new Date() });
+  return { url: HOST + path, pathname: path, downloadUrl: HOST + path + '?download=1' };
 }
-export async function list() { return { blobs: [], hasMore: false }; }
-export async function del() {}
+const info = (path) => ({ url: HOST + path, pathname: path, downloadUrl: HOST + path + '?download=1', uploadedAt: store.get(path).at, size: store.get(path).body.length });
+export async function list({ prefix = '' } = {}) {
+  return { blobs: [...store.keys()].filter((p) => p.startsWith(prefix)).map(info), hasMore: false };
+}
+export async function del(urls) {
+  for (const u of [].concat(urls || [])) store.delete(String(u).startsWith(HOST) ? String(u).slice(HOST.length).split('?')[0] : String(u));
+}
+export async function copy(fromUrl, toPath) {
+  const from = String(fromUrl).slice(HOST.length).split('?')[0];
+  const b = store.get(from);
+  if (!b) throw new BlobNotFoundError();
+  store.set(toPath, { ...b, at: new Date() });
+  return info(toPath);
+}
 export async function issueSignedToken() { return ''; }
 
 // Serve the fake host through fetch, so code that reads a blob's URL works.
