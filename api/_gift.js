@@ -126,10 +126,11 @@ export async function stampGift(stripe, sessionOrId) {
   }
   if (Object.keys(updates).length) await stripe.paymentIntents.update(pi.id, { metadata: updates });
   // One email, even when the webhook and the success page arrive together.
-  if (piMeta.gift_notified !== '1' && await beginOnce(`gift-sold-${pi.id}`)) {
+  const lease = piMeta.gift_notified !== '1' ? await beginOnce(`gift-sold-${pi.id}`) : false;
+  if (lease) {
     let sent = false;
     try { sent = await notifyStudio(cert); } finally {
-      if (sent) await finishOnce(`gift-sold-${pi.id}`); else await abandonOnce(`gift-sold-${pi.id}`);
+      if (sent) await finishOnce(`gift-sold-${pi.id}`, lease); else await abandonOnce(`gift-sold-${pi.id}`, lease);
     }
     if (sent) await stripe.paymentIntents.update(pi.id, { metadata: { gift_notified: '1' } });
   }
@@ -210,7 +211,17 @@ export async function redeem(stripe, code, amountCents, note, requestId = '') {
     const ledger = cur && Array.isArray(cur.entries)
       ? cur
       : { redeemedCents: cert.stripeRedeemedCents, startedFrom: cert.stripeRedeemedCents, entries: [] };
-    if (ledger.entries.some((e) => e.id === rid)) { duplicate = true; return undefined; }
+    const prior = ledger.entries.find((e) => e.id === rid);
+    if (prior) {
+      // The same request again (a retry) is recorded once. The same id with a
+      // different amount or note is NOT a retry: refuse it rather than
+      // silently report the first one as done.
+      if (prior.cents !== amountCents || (prior.note || '') !== cleanNote) {
+        throw Object.assign(new Error('That request id was already used for a different redemption. Nothing was changed; reload and try again.'), { userFacing: true, conflict: true });
+      }
+      duplicate = true;
+      return undefined;
+    }
     const balance = Math.max(0, cert.amountCents - ledger.redeemedCents - cert.refundedCents);
     if (amountCents > balance) {
       throw Object.assign(new Error(`That's more than the remaining balance (${centsToDollars(balance)}).`), { userFacing: true });
@@ -235,7 +246,50 @@ export async function redeem(stripe, code, amountCents, note, requestId = '') {
     metadata: { gift_redeemed: String(led.redeemedCents), gift_log: log },
   }).catch(() => { /* the ledger is the record; the Dashboard copy catches up next time */ });
   const balanceCents = Math.max(0, cert.amountCents - led.redeemedCents - cert.refundedCents);
-  return { ...cert, redeemedCents: led.redeemedCents, balanceCents, log, history: led.entries, duplicate };
+  // A refund or dispute can land in Stripe between the balance check above
+  // and now: Stripe and this ledger can't change in one step. Check again
+  // after writing, and if the certificate is now overdrawn, flag it and tell
+  // the owner (the same check runs when Stripe reports a refund or dispute).
+  const check = duplicate ? { overdrawn: false } : await reconcileGift(stripe, cert.paymentIntentId);
+  return { ...cert, redeemedCents: led.redeemedCents, balanceCents, log, history: led.entries, duplicate, overdrawn: check.overdrawn };
+}
+
+/**
+ * Compare a certificate's ledger with Stripe right now. If refunds plus
+ * redemptions exceed what was paid, or the payment is disputed after
+ * redemptions, flag the ledger and email the owner once per state.
+ * Returns { overdrawn, disputed, redeemedCents, refundedCents }.
+ */
+export async function reconcileGift(stripe, piId) {
+  let pi;
+  try { pi = await stripe.paymentIntents.retrieve(piId, { expand: ['latest_charge'] }); } catch { return { overdrawn: false, unknown: true }; }
+  const charge = pi && pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : {};
+  const refundedCents = Number(charge.amount_refunded || 0);
+  const disputed = Boolean(charge.disputed);
+  const led = await readSealed(ledgerFile(piId));
+  const redeemedCents = led && Number.isInteger(led.redeemedCents) ? led.redeemedCents : 0;
+  const overdrawn = redeemedCents > 0 && (redeemedCents + refundedCents > Number(pi.amount || 0) || disputed);
+  if (!overdrawn) return { overdrawn, disputed, redeemedCents, refundedCents };
+  const state = `${refundedCents}:${disputed ? 'd' : ''}:${redeemedCents}`;
+  let isNew = false;
+  await updateSealed(ledgerFile(piId), (cur) => {
+    isNew = false;
+    if (!cur || cur.alerted === state) return undefined;
+    isNew = true;
+    return { ...cur, flagged: true, alerted: state };
+  }, { tries: 8 });
+  if (isNew) {
+    const { sendToStudio } = await import('./_email.js');
+    await sendToStudio('Gift certificate overdrawn: refunded or disputed after it was redeemed', {
+      Payment: piId,
+      Paid: centsToDollars(pi.amount),
+      Redeemed: centsToDollars(redeemedCents),
+      Refunded: centsToDollars(refundedCents),
+      Disputed: disputed ? 'yes' : 'no',
+      What_to_do: 'The gift certificate was used and then refunded or disputed in Stripe (or both happened at the same moment). Check the refund in Stripe and the goods handed over; the certificate is flagged in the admin.',
+    }, { toOwner: true }).catch(() => false);
+  }
+  return { overdrawn, disputed, redeemedCents, refundedCents };
 }
 
 function ledgerFile(piId) { return `giftledger-${String(piId).replace(/[^\w-]/g, '').slice(0, 64)}`; }

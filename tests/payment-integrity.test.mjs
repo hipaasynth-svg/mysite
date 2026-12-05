@@ -159,7 +159,10 @@ test('another installation’s payments never touch this site, even naming this 
 });
 
 test('an original bought before tagging (or by a Payment Link) still counts when it names a piece here', async () => {
-  await deliver('checkout.session.completed', paid('cs_old', 'pi_old', { kind: 'original', pieceId: 'p1' }));
+  // Review 2026-12-05: a piece id alone isn't proof on a shared Stripe
+  // account; the checkout must have started on this site (its return address).
+  const { canonicalOrigin } = await import('../api/_origin.js');
+  await deliver('checkout.session.completed', paid('cs_old', 'pi_old', { kind: 'original', pieceId: 'p1' }, { success_url: `${canonicalOrigin()}/?purchase=success` }));
   assert.equal(await pieceStatus(), 'sold');
   const other = await deliver('checkout.session.completed', paid('cs_x', 'pi_x', { kind: 'original', pieceId: 'not-here' }));
   assert.equal(other.body.matched, false);
@@ -256,7 +259,9 @@ test('the daily sweep finishes a paid sale whose webhook never arrived, once', a
 test('only one of two racing requests may start a one-time job', async () => {
   raceNextPuts(2);
   const got = await Promise.all([beginOnce('print-cs_x'), beginOnce('print-cs_x')]);
-  assert.deepEqual(got.sort(), [false, true]);
+  // The winner gets its own lease token (fenced leases, review 2026-12-05).
+  assert.equal(got.filter((g) => g === false).length, 1, 'one refused');
+  assert.equal(got.filter((g) => typeof g === 'string' && g.length >= 16).length, 1, 'one holds a token');
 });
 
 test('a gift sold under the site’s old domain still works after a move (PREVIOUS_SITE_DOMAINS)', async () => {

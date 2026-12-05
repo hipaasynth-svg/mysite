@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // The admin page's Save button hits this route with the full desired state
 // (which photo URLs are in which gallery, plus the collaborator content).
 // It overwrites the single manifest.json blob the public site reads from.
@@ -257,10 +258,23 @@ export default async function handler(req, res) {
     return next;
   });
   manifest = { ...manifest, paintings: stamp(manifest.paintings), sculptures: stamp(manifest.sculptures) };
+  // Each by-hand claim carries this save's own token, so if the save fails it
+  // gives back ONLY the claims it took (never one another save holds). If
+  // taking any claim fails partway, the ones already taken are given back
+  // and nothing is saved.
+  const token = crypto.randomBytes(12).toString('hex');
+  const by = who.role === 'helper' ? `helper:${who.id}` : 'owner';
   const taken = [];
-  for (const c of manualClaims) {
-    const { won } = await claimSale(c.id, c.round, { manual: true, by: who.role === 'helper' ? `helper:${who.id}` : 'owner' });
-    if (won) taken.push(c);
+  const giveBack = async () => { for (const c of taken) await releaseManualSale(c.id, c.round, token).catch(() => {}); };
+  try {
+    for (const c of manualClaims) {
+      const { won } = await claimSale(c.id, c.round, { manual: true, token, by });
+      if (won) taken.push(c);
+    }
+  } catch (err) {
+    await giveBack();
+    res.status(503).json({ error: 'Couldn’t record the sale(s) just now, so nothing was saved. Try again in a minute.', detail: String((err && err.message) || err) });
+    return;
   }
 
   try {
@@ -269,7 +283,7 @@ export default async function handler(req, res) {
     res.status(200).json({ ok: true, rev });
   } catch (err) {
     // Nothing was saved: give back any by-hand sale claims taken above.
-    for (const c of taken) await releaseManualSale(c.id, c.round).catch(() => {});
+    await giveBack();
     if (err.conflict) { res.status(409).json({ error: 'Another save landed at the same moment. Nothing was saved. Reload and try again.', reload: true }); return; }
     res.status(500).json({ error: 'Save failed', detail: String(err && err.message || err) });
   }
