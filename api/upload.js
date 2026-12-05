@@ -23,6 +23,7 @@ import { put, issueSignedToken } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken, handleUploadPresigned } from '@vercel/blob/client';
 import { whoIs } from './_auth.js';
 import { newMasterPath, pruneMasters, masterPrefix, validPieceId, findMaster } from './_prints.js';
+import { privateEnabled, privateToken, signedLink } from './_private.js';
 
 const MASTER_TYPES = ['image/jpeg', 'image/png'];
 const MASTER_MAX_BYTES = 200 * 1024 * 1024;
@@ -36,6 +37,20 @@ async function handleMaster(req, res, body) {
     if (body.action === 'master-token') {
       const contentType = MASTER_TYPES.includes(body.contentType) ? body.contentType : 'image/jpeg';
       const pathname = newMasterPath(body.pieceId, contentType);
+      // A private store connected (api/_private.js): the scan goes there,
+      // with a client token made from THAT store's key.
+      if (privateEnabled()) {
+        const clientToken = await generateClientTokenFromReadWriteToken({
+          token: privateToken(),
+          pathname,
+          allowedContentTypes: MASTER_TYPES,
+          maximumSizeInBytes: MASTER_MAX_BYTES,
+          validUntil: Date.now() + 15 * 60 * 1000,
+          addRandomSuffix: false,
+        });
+        res.status(200).json({ pathname, clientToken, access: 'private' });
+        return;
+      }
       if (!process.env.BLOB_READ_WRITE_TOKEN) {
         res.status(200).json({ pathname, presigned: true });
         return;
@@ -56,7 +71,8 @@ async function handleMaster(req, res, body) {
         res.status(404).json({ error: 'No hi-res scan is stored for this painting yet.' });
         return;
       }
-      res.status(200).json({ url: master.url });
+      // A private scan: a link that works for 10 minutes, for the crop screen.
+      res.status(200).json({ url: master.private ? await signedLink(master.pathname, 600) : master.url, private: Boolean(master.private) });
       return;
     }
     const keep = typeof body.keep === 'string' && body.keep.startsWith(masterPrefix(body.pieceId)) ? body.keep : '';
@@ -64,7 +80,11 @@ async function handleMaster(req, res, body) {
       res.status(400).json({ error: 'Missing the scan to keep' });
       return;
     }
-    const removed = await pruneMasters(body.pieceId, keep);
+    let removed;
+    try { removed = await pruneMasters(body.pieceId, keep); } catch (err) {
+      res.status(409).json({ error: String((err && err.message) || err), kept: true });
+      return;
+    }
     res.status(200).json({ ok: true, removed });
   } catch (err) {
     res.status(500).json({ error: 'Hi-res upload failed', detail: String((err && err.message) || err) });

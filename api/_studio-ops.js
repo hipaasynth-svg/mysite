@@ -703,6 +703,12 @@ export function buildAlerts({ vault, checks, manifest, now = Date.now() }) {
   if (String(process.env.CRON_SECRET || '').trim().length < 16) {
     out.push({ level: 'critical', text: 'The daily job is off: add CRON_SECRET (16+ random characters) in Vercel → Settings → Environment Variables and Redeploy. It sends the morning email, cleans up old download copies and finishes any paid order whose notice from Stripe went missing.', section: 'status' });
   }
+  // Paid files (hi-res scans sold as downloads) without a private store are
+  // only at unguessable public addresses: say so plainly (api/_private.js).
+  const sellsFiles = manifest && [...(manifest.paintings || []), ...(manifest.sculptures || [])].some((p) => p && p.download && p.hasMaster);
+  if (sellsFiles && !String(process.env.PRIVATE_BLOB_READ_WRITE_TOKEN || '').trim()) {
+    out.push({ level: 'warn', text: 'Your paid download files are at secret but public web addresses: anyone given an address can open it. Connect a private store (Vercel → Storage → Create → Blob, access Private, variable prefix PRIVATE_BLOB) and existing scans move there on their own. Check Vercel’s Blob pricing for your plan first.', section: 'status' });
+  }
   if (String(process.env.RESET_2FA || '').trim() === '1') {
     out.push({ level: 'critical', text: 'RESET_2FA is set in Vercel. Once you have set up your authenticator app again, delete RESET_2FA in Vercel (Settings → Environment Variables) and Redeploy.', section: 'status' });
   }

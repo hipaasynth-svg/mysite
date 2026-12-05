@@ -19,6 +19,7 @@ import { list, del, put, copy, head } from '@vercel/blob';
 import { SITE_TAG } from './_gift.js';
 import { ownership, isOurs } from './_install.js';
 import { beginOnce, finishOnce, abandonOnce } from './_claims.js';
+import { privateEnabled, listPrivate, headPrivate, deletePrivate, signedLink, readPrivate, putPrivate } from './_private.js';
 import { sendToStudio } from './_email.js';
 import { cleanCrop, centeredCrop, cropToPixels, printFileSize, enlargement } from '../js/print-prep-math.js';
 import { getSetting } from './_settings.js';
@@ -63,22 +64,77 @@ export function newMasterPath(pieceId, contentType) {
   return `${masterPrefix(pieceId)}${crypto.randomBytes(32).toString('hex')}.${ext}`;
 }
 
-// The piece's current scan (the newest one under its prefix), or null.
+// The piece's current scan (the newest one under its prefix), or null. A
+// scan in the private store (api/_private.js) wins; a public one is a scan
+// from before the private store existed and not moved yet.
 export async function findMaster(pieceId) {
   if (!validPieceId(pieceId)) return null;
+  const newest = (blobs) => blobs.slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))[0] || null;
+  if (privateEnabled()) {
+    const { blobs } = await listPrivate(masterPrefix(pieceId), 20);
+    if (blobs.length) return { ...newest(blobs), private: true };
+  }
   const { blobs } = await list({ prefix: masterPrefix(pieceId), limit: 20 });
-  if (!blobs.length) return null;
-  blobs.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
-  return blobs[0];
+  return blobs.length ? newest(blobs) : null;
 }
 
-// Delete every older scan of this piece once a new one has uploaded.
+// Delete every older scan of this piece once a new one has uploaded, but
+// only after confirming the new one is really there (a failed or partial
+// upload must never cost the only good scan). Returns the number removed;
+// throws if the scan to keep can't be confirmed.
 export async function pruneMasters(pieceId, keepPathname) {
   if (!validPieceId(pieceId)) return 0;
+  let kept = null;
+  if (privateEnabled()) kept = await headPrivate(keepPathname).catch(() => null);
+  if (!kept) kept = await head(keepPathname).catch(() => null);
+  if (!kept || !(kept.size > 0)) throw new Error('The new scan isn’t confirmed in storage yet, so the old one was kept.');
+  let removed = 0;
+  if (privateEnabled()) {
+    const { blobs } = await listPrivate(masterPrefix(pieceId), 100);
+    const old = blobs.filter((b) => b.pathname !== keepPathname).map((b) => b.url);
+    if (old.length) { await deletePrivate(old); removed += old.length; }
+  }
   const { blobs } = await list({ prefix: masterPrefix(pieceId), limit: 100 });
   const old = blobs.filter((b) => b.pathname !== keepPathname).map((b) => b.url);
-  if (old.length) await del(old);
-  return old.length;
+  if (old.length) { await del(old); removed += old.length; }
+  return removed;
+}
+
+/**
+ * Move public scans into the private store, a few per run. Each copy is read
+ * back and compared byte for byte with the original before the public one is
+ * deleted; a copy that doesn't match is removed and the original kept.
+ * Returns { moved, failed, left }.
+ */
+export async function migrateMasters({ limit = 3 } = {}) {
+  const out = { moved: 0, failed: 0, left: 0 };
+  if (!privateEnabled()) return out;
+  const { blobs } = await list({ prefix: 'masters/', limit: 1000 });
+  out.left = blobs.length;
+  for (const b of blobs.slice(0, limit)) {
+    try {
+      const res = await fetch(`${b.url}${String(b.url).includes('?') ? '&' : '?'}v=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`read failed (${res.status})`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const want = crypto.createHash('sha256').update(bytes).digest('hex');
+      const type = /\.png$/i.test(b.pathname) ? 'image/png' : 'image/jpeg';
+      const existing = await headPrivate(b.pathname).catch(() => null);
+      if (!existing) await putPrivate(b.pathname, bytes, type);
+      const copy = await readPrivate(b.pathname);
+      const got = crypto.createHash('sha256').update(copy).digest('hex');
+      if (got !== want || copy.length !== bytes.length) {
+        await deletePrivate([b.pathname]).catch(() => {});
+        throw new Error('the private copy didn’t match');
+      }
+      await del([b.url]);
+      out.moved += 1;
+      out.left -= 1;
+    } catch (err) {
+      out.failed += 1;
+      console.error('scan move:', b.pathname, (err && err.message) || err);
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------ paid download copies
@@ -102,6 +158,11 @@ export async function removePurchaseCopy(sessionId) {
 }
 
 export async function purchaseCopy(sessionId, master) {
+  // A private scan: a signed link that expires in minutes, no copy needed.
+  if (master && master.private) {
+    const link = await signedLink(master.pathname);
+    return { url: link, downloadUrl: link };
+  }
   const ext = (String(master.pathname || master.url).match(/\.(jpe?g|png)(?:$|\?)/i) || [, 'jpg'])[1].toLowerCase();
   const tag = copyTag(sessionId);
   const path = `${DOWNLOAD_PREFIX}${tag}.${ext}`;
@@ -240,18 +301,24 @@ async function placePrintOrder(stripe, sessionId, cfg) {
 
   let fileUrl = master.url;
   let fileNote = '';
+  if (!orderId && master.private) {
+    // The fallback (whole scan) for a private scan: a signed link Printful
+    // can fetch for a day. Only used if cutting the print file fails.
+    fileUrl = await signedLink(master.pathname, 24 * 3600).catch(() => '');
+  }
   if (!orderId) {
     // Printful gets a file cut to the print's exact shape and pixel size, from
     // the crop chosen in /admin. If that somehow fails, the paid order still
     // goes through with the whole scan (Printful fits it to the paper) and
     // the studio email says to check it, rather than leaving a buyer waiting.
     try {
-      const built = await buildPrintFile(master.url, product, md.crop, md.pieceId);
+      const built = await buildPrintFile(master, product, md.crop, md.pieceId);
       fileUrl = built.url;
       fileNote = `${built.width} × ${built.height} px, ${built.enlarged}`;
     } catch (err) {
       fileNote = `Could not cut the print file (${String((err && err.message) || err).slice(0, 200)}), so Printful got the whole scan. Check the crop on this order in Printful before it prints.`;
     }
+    if (!fileUrl) return fail('The print file couldn’t be prepared from the private scan. Check the scan in the admin.');
     const placed = await printful('/orders', {
       method: 'POST',
       body: JSON.stringify({
@@ -293,11 +360,16 @@ async function placePrintOrder(stripe, sessionId, cfg) {
  * unguessable path, since it's nearly as good as the paid download.
  * `crop` is the "x,y,w,h" fractions string carried in checkout metadata.
  */
-export async function buildPrintFile(masterUrl, product, crop, pieceId) {
+export async function buildPrintFile(master, product, crop, pieceId) {
   const { default: sharp } = await import('sharp');
-  const res = await fetch(masterUrl);
-  if (!res.ok) throw new Error(`could not read the scan (HTTP ${res.status})`);
-  const input = Buffer.from(await res.arrayBuffer());
+  let input;
+  if (master && typeof master === 'object' && master.private) {
+    input = await readPrivate(master.pathname);
+  } else {
+    const res = await fetch(typeof master === 'string' ? master : master.url);
+    if (!res.ok) throw new Error(`could not read the scan (HTTP ${res.status})`);
+    input = Buffer.from(await res.arrayBuffer());
+  }
   // The crop was chosen on the photo the right way up, so measure it the
   // right way up: orientations 5-8 are stored on their side.
   const meta = await sharp(input, { limitInputPixels: 300000000 }).metadata();

@@ -299,7 +299,7 @@
     if (!tokenRes.ok) throw new Error([token.error, token.detail].filter(Boolean).join(': ') || 'Could not start the upload');
     const { put, uploadPresigned } = await import('/js/vendor/blob-client.js');
     const common = {
-      access: 'public',
+      access: token.access === 'private' ? 'private' : 'public',
       contentType: type,
       multipart: blob.size > 20 * 1024 * 1024,
       onUploadProgress: (e) => onProgress && onProgress(e.percentage),

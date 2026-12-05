@@ -115,9 +115,9 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 
 | ID | Finding | Sev. | Planned |
 |---|---|---|---|
-| D1 | Paid downloads: count read-modify-written in Stripe metadata, failures swallowed, buyer redirected to a reusable public Blob URL | High | PR 4 |
-| D2 | High-resolution masters and receipts live in public storage at random paths (obscurity, not access control) | High | PR 4 (needs a storage decision: see "Decisions needed") |
-| E1 | Previews share storage with production except the manifest and sealed files; previews could send production email or create Printful orders | High | PR 4 |
+| D1 | Paid downloads: count read-modify-written in Stripe metadata, failures swallowed, buyer redirected to a reusable public Blob URL | High | **Fixed in PR 4**: a use is taken in one conditional write before any file is given (storage failure → 503, nothing given); older Stripe counts carry over; with a private store the buyer gets a 5-minute signed link (no copy). Tests: "ten clicks at the same moment hand out the file exactly five times", "a buyer gets a signed link that expires within minutes" |
+| D2 | High-resolution masters live in public storage at random paths (obscurity, not access control) | High | **Fixed in PR 4 when a private store is connected** (owner decision 2026-12-05: private storage, after a price check). New scans upload privately; existing ones move a few per day, each copy compared byte for byte (SHA-256) before the public one is deleted; a scan is never pruned unless its replacement is confirmed. Without a private store: unchanged, with a plain-language admin warning. Not covered: the print file sent to Printful stays at an unguessable public URL (Printful fetches by URL). Receipts were already encrypted. **Not verified against a real private store** (unreachable from here): the signed-link calls follow `@vercel/blob` 2.9.0's types and docs |
+| E1 | Previews could take live payments, send notices or create Printful orders | High | **Fixed in PR 4**: on a preview, a live Stripe key reads as unset (test keys work), no Printful order or print file is made, nobody is added to the mailing list, and every notice is marked [Preview]. Notices go only to the studio inbox, never to customers. Tests: tests/pr4-isolation.test.mjs (all fail on the old code) |
 | B1 | No authenticated export or backup/restore of business records | High | PR 5 |
 | I1 | Fresh installation not yet verified end to end in a disposable environment | High | PR 5 |
 | M1 | Financial reports: estimated fees vs actual, gift liability vs revenue, time zones, pagination past current limits | Medium | PR 5/6 (audit not yet complete) |
@@ -210,7 +210,7 @@ fast "sign out everywhere" reaches other instances.
 | hipaasynth-svg/mysite#1 | Storage integrity | open, CI green |
 | hipaasynth-svg/mysite#2 | Payment integrity (stacked on #1) | open |
 | PR 3 (this branch) | Authentication and security hardening; this document | in progress |
-| PR 4 | Private storage, downloads, environment isolation | planned |
+| PR 4 (stacked on #3) | Private storage, downloads, environment isolation | open (draft) |
 | PR 5 | Backup, restore, installation, financial accuracy | planned |
 | PR 6 | Dependencies, licenses, release engineering, integration tests | planned |
 
@@ -248,7 +248,10 @@ Required in Vercel: `ADMIN_PASSWORD` (16+), `STUDIO_DATA_KEY` (long random),
 `CRON_SECRET` (16+ random), a connected Blob store, `site.url` in
 `js/config.js` (or `SITE_URL`), Stripe keys and webhook. Recommended:
 `INSTALLATION_ID`. Optional: `GIFT_CODE_SECRET`, `PREVIOUS_SITE_DOMAINS`,
-Printful token, email, AI key. Full list and costs: PR 5.
+Printful token, email, AI key. Recommended for anyone selling downloads:
+a private Blob store connected with the variable prefix `PRIVATE_BLOB`
+(`PRIVATE_BLOB_READ_WRITE_TOKEN`); check Vercel's Blob pricing for the plan
+first. Full list and costs: PR 5.
 
 ## Commercial release checklist
 
@@ -258,8 +261,8 @@ Printful token, email, AI key. Full list and costs: PR 5.
 - [x] Gift balances can't be over-redeemed (PR 2, pending merge)
 - [x] Retries can't create duplicate print orders (PR 2, pending merge; mock-verified)
 - [x] Installations can't act on each other's payments (PR 2, pending merge)
-- [ ] Preview environments can't cause production side effects (PR 4)
-- [ ] Private records and purchased files protected (PR 4)
+- [x] Preview environments can't cause production side effects (PR 4)
+- [x] Purchased files protected once a private store is connected (PR 4; owner creates the store after a price check); download limit atomic
 - [x] Security hardening: A1–A13 fixed; strict CSP enforced; XSS/SSRF review and AI assistant audit done (PR 3)
 - [ ] Backup and restore demonstrated on a disposable installation (PR 5)
 - [ ] Fresh installation tested end to end in Stripe test mode (PR 5)

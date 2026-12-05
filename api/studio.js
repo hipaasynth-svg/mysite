@@ -23,7 +23,7 @@ import { refuseLarge, LIMITS } from './_limits.js';
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
 import { hasPriceToken, whoIs, matchesAdminPassword } from './_auth.js';
-import { pruneDownloadCopies } from './_prints.js';
+import { pruneDownloadCopies, migrateMasters } from './_prints.js';
 import { HELPER_STUDIO_ACTIONS, listHelpers, addHelper, updateHelper, removeHelper } from './_helpers.js';
 import { readManifest } from './_manifest.js';
 import { pieceEconomics, budgetReport, saveReceipt, readReceipt, setupStatus, setupConfirm, fixWebhook, loadVault, saveVault, connectionStatus, buildAlerts, vaultTotals, vaultKeySource, sendDigest } from './_studio-ops.js';
@@ -66,6 +66,9 @@ export default async function handler(req, res) {
     const secret = await getSetting('STRIPE_SECRET_KEY');
     const sweep = secret ? await sweepSales(new Stripe(secret)).catch((err) => ({ error: String((err && err.message) || err) })) : { skipped: 'Stripe not connected' };
     await pruneDownloadCopies().catch((err) => console.error('download cleanup failed:', err && err.message));
+    // Move a few public scans into the private store, if one is connected
+    // (each verified before the public copy is deleted; api/_prints.js).
+    await migrateMasters({ limit: 3 }).catch((err) => console.error('scan move failed:', err && err.message));
     try {
       // Claimed atomically, so two overlapping runs can't both send it.
       let mine = false;
