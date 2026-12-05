@@ -94,3 +94,35 @@ test('oversized requests are refused before any work is done', async () => {
   assert.equal(r.code, 413);
   assert.equal(blob.ops.put, 0, 'nothing was stored or counted');
 });
+
+test('rotating the data key: records move to the new key on first read, never overwritten', async () => {
+  const S = await import('../api/_settings.js');
+  const oldKey = process.env.STUDIO_DATA_KEY;
+  await S.setInternal('rotation', 'before');
+  process.env.STUDIO_DATA_KEY_PREVIOUS = oldKey;
+  process.env.STUDIO_DATA_KEY = 'n'.repeat(48);
+  try {
+    S.forgetSettingsCache();
+    assert.equal(await S.getInternal('rotation'), 'before', 'readable under the new key');
+    delete process.env.STUDIO_DATA_KEY_PREVIOUS;
+    S.forgetSettingsCache();
+    assert.equal(await S.getInternal('rotation'), 'before', 'and moved: no longer needs the old key');
+  } finally { process.env.STUDIO_DATA_KEY = oldKey; delete process.env.STUDIO_DATA_KEY_PREVIOUS; }
+});
+
+test('an older site without a data key can recover its records after a password change', async () => {
+  const S = await import('../api/_settings.js');
+  const dataKey = process.env.STUDIO_DATA_KEY;
+  delete process.env.STUDIO_DATA_KEY;
+  try {
+    await S.setInternal('legacy-records', 'kept');
+    process.env.ADMIN_PASSWORD = 'a-brand-new-password-here';
+    S.forgetSettingsCache();
+    assert.equal(await S.getInternal('legacy-records'), undefined, 'locked away by the password change');
+    process.env.ADMIN_PASSWORD_PREVIOUS = PW;
+    S.forgetSettingsCache();
+    assert.equal(await S.getInternal('legacy-records'), 'kept', 'recovered with ADMIN_PASSWORD_PREVIOUS');
+  } finally {
+    process.env.ADMIN_PASSWORD = PW; process.env.STUDIO_DATA_KEY = dataKey; delete process.env.ADMIN_PASSWORD_PREVIOUS;
+  }
+});

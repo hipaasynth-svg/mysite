@@ -70,3 +70,11 @@ Every change that affects an installation is listed here. The version is in
 - The client address prefers x-vercel-forwarded-for (set by Vercel).
 - Request-size limits per route (16 KB sign-in/forms/checkout/gifts, 2 MB
   listings, 4 MB records), answered 413 before any work.
+- Data key: a critical alert and the setup checklist insist on a 32+
+  character STUDIO_DATA_KEY; STUDIO_DATA_KEY_PREVIOUS and
+  ADMIN_PASSWORD_PREVIOUS move records to the current key the first time
+  each is read; derived keys are cached. docs/KEYS.md explains backup,
+  recovery and rotation.
+- Content-Security-Policy: object-src 'none' and base-uri 'self' enforced; a
+  strict policy is sent report-only (measured: 4 inline scripts to move
+  before it can be enforced).

@@ -99,14 +99,14 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | A4 | A deliberate site-wide pause locked the owner out | Medium | pause applied to everyone | known owner addresses (30 days) exempt from the site pause only (PR 3) | "a deliberate site-wide pause…" |
 | A7 | No request-body limits below Vercel's 4.5 MB | Medium | none | per-route limits, 413 (PR 3) | "oversized requests are refused…" |
 | A8 | Recovery codes single-use under concurrency | (verified, no defect) | updateSealed already removes the hash atomically | test added (PR 3) | "a recovery code used twice at the same moment…" |
+| A5 | Records encrypted with the admin password when `STUDIO_DATA_KEY` is unset (a password change locks them away); no rotation path; scrypt re-derived on every operation | High | password doubles as key | critical alert + checklist until a 32+ character data key is set; `STUDIO_DATA_KEY_PREVIOUS` / `ADMIN_PASSWORD_PREVIOUS` migrate files on read (create-only); derived keys cached; docs/KEYS.md (backup, recovery, rotation) (PR 3). Not a hard requirement on upgrade: refusing writes would stop older sites recording sales | "rotating the data key…", "an older site without a data key can recover…" |
+| A6 | CSP was `frame-ancestors` only | Medium | none | enforced: `frame-ancestors 'self'; object-src 'none'; base-uri 'self'`. A strict policy (no inline script; fonts, Blob, Stripe allowed) ships as **report-only**, measured in Chromium: it would block 2 inline scripts on the blueprint page; from the code, also home.html's image-fallback script and piece.js's `onerror` attribute. Those 4 must move to files before enforcing (PR 3 part 2) | Playwright run, see PR 3 |
 | Q1 | My own first draft of the claims kept a stale "won" flag across retried mutations (both racers "won") | High (caught pre-merge) | flag not reset per run | reset on every run, 4 places (PR 2) | deterministic race tests |
 
 ### Verified, open
 
 | ID | Finding | Sev. | Planned |
 |---|---|---|---|
-| A5 | Encryption falls back to the admin password when `STUDIO_DATA_KEY` is unset; no rotation procedure | High | PR 3 (require a dedicated key for new installs; migration + rotation doc) |
-| A6 | Content-Security-Policy is `frame-ancestors` only | Medium | PR 3 (report-only first) |
 | D1 | Paid downloads: count read-modify-written in Stripe metadata, failures swallowed, buyer redirected to a reusable public Blob URL | High | PR 4 |
 | D2 | High-resolution masters and receipts live in public storage at random paths (obscurity, not access control) | High | PR 4 (needs a storage decision: see "Decisions needed") |
 | E1 | Previews share storage with production except the manifest and sealed files; previews could send production email or create Printful orders | High | PR 4 |
@@ -140,7 +140,7 @@ accessibility checks. Until audited, these are unknown, not "fine".
 | Baseline 9e1118d | 147 pass, 0 fail |
 | PR 1 | 166 pass, 0 fail |
 | PR 2 | 187 pass, 0 fail |
-| PR 3 (so far) | 195 pass, 0 fail |
+| PR 3 (so far) | 197 pass, 0 fail |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -177,7 +177,7 @@ Printful token, email, AI key. Full list and costs: PR 5.
 - [x] Installations can't act on each other's payments (PR 2, pending merge)
 - [ ] Preview environments can't cause production side effects (PR 4)
 - [ ] Private records and purchased files protected (PR 4)
-- [ ] Authentication hardening: A1–A4, A7 done (PR 3); A5 encryption key, A6 CSP open
+- [ ] Security hardening: A1–A7 addressed (PR 3); enforcing the strict CSP (4 inline scripts to move), XSS/SSRF review, AI assistant audit still open
 - [ ] Backup and restore demonstrated on a disposable installation (PR 5)
 - [ ] Fresh installation tested end to end in Stripe test mode (PR 5)
 - [ ] Financial accuracy audit (PR 5/6)
