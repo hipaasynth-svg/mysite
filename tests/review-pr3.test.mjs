@@ -55,12 +55,26 @@ test('storage cost stays bounded under a large attack', async () => {
 });
 
 // 4. Storage failures don't switch protection off ---------------------------
-test('when the attempt records can’t be read, sign-in is still limited, and the owner is told', async () => {
+// Second review (2026-12-05): instance memory is not distributed protection,
+// so an outage now FAILS CLOSED (it used to keep counting per instance).
+test('when the attempt records can’t be read, sign-in fails closed, and the owner is told', async () => {
   blob.faults.failGet = (p) => (p.includes('signin-attempts') ? 503 : 0);
   blob.faults.failHead = (p) => (p.includes('signin-attempts') ? Object.assign(new blob.BlobError('Service unavailable'), { status: 503 }) : null);
-  for (let i = 0; i < 6; i++) await signIn(`wrong-${i}-xxxxxxxxxxxx`, '', '198.51.100.30');
-  assert.equal((await signIn(PW, '', '198.51.100.30')).code, 429, 'still locked on this instance');
-  assert.ok(mail.some((m) => /sign-in protection/i.test(JSON.stringify(m))), 'owner alerted that protection is degraded');
+  const r = await signIn(PW, '', '198.51.100.30');
+  assert.equal(r.code, 503, 'refused, even with the right password, from an unknown address');
+  newInstance();
+  assert.equal((await signIn(PW, '', '198.51.100.31')).code, 503, 'on every instance');
+  assert.ok(mail.some((m) => /sign-in protection/i.test(JSON.stringify(m))), 'owner alerted');
+  blob.faults.failGet = null; blob.faults.failHead = null;
+  newInstance();
+  assert.notEqual((await signIn(PW, '', '198.51.100.30')).code, 503, 'back once storage is');
+});
+
+test('a wrong try that can’t be recorded stops further tries on that instance', async () => {
+  blob.faults.failHead = (p) => (p.includes('signin-attempts') ? Object.assign(new blob.BlobError('Service unavailable'), { status: 503 }) : null);
+  await signIn('wrong-xxxxxxxxxxxxxxxx', '', '198.51.100.32');
+  assert.equal((await signIn('wrong-yyyyyyyyyyyyyyy', '', '198.51.100.32')).code, 503);
+  blob.faults.failHead = null;
 });
 
 // 5. Generic failures ---------------------------------------------------------
@@ -126,4 +140,16 @@ test('a storage outage during key migration fails clearly and never writes an em
     blob.faults.failGet = null;
     assert.equal((await ops.loadVault()).expenses[0].amount, 42.5, 'and it migrates once storage is back');
   } finally { process.env.STUDIO_DATA_KEY = oldKey; delete process.env.STUDIO_DATA_KEY_PREVIOUS; blob.faults.failGet = null; }
+});
+
+test('setup: selling downloads makes a private store required; the firewall rule is a recommendation', async () => {
+  const M = await import('../api/_manifest.js');
+  await M.writeManifest({ ...M.EMPTY_MANIFEST, paintings: [{ id: 'p1', title: 'Fox', status: 'available', download: true }], rev: 0 });
+  delete process.env.PRIVATE_BLOB_READ_WRITE_TOKEN;
+  const st = await ops.setupStatus();
+  const step = st.steps.find((s) => s.id === 'private-files');
+  assert.equal(step.required, true);
+  assert.equal(step.done, false);
+  assert.equal(st.ready, false);
+  assert.equal(st.steps.find((s) => s.id === 'firewall').required, false);
 });
