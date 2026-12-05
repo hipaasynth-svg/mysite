@@ -20,6 +20,8 @@ import { SITE_TAG } from './_gift.js';
 import { ownership, isOurs } from './_install.js';
 import { beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { privateEnabled, listPrivate, headPrivate, deletePrivate, signedLink, readPrivate, putPrivate } from './_private.js';
+import { mediaPath, mayChange, assertWritable, maintenanceAllowed, isPreview } from './_media.js';
+import { readSealed, updateSealed } from './_sealed.js';
 import { sendToStudio } from './_email.js';
 import { cleanCrop, centeredCrop, cropToPixels, printFileSize, enlargement } from '../js/print-prep-math.js';
 import { getSetting } from './_settings.js';
@@ -58,60 +60,145 @@ export function masterPrefix(pieceId) {
   return `masters/${pieceId}/`;
 }
 
-// A fresh, unguessable path for a new scan of this piece.
+// A fresh, unguessable path for a new scan of this piece (under preview/ on a
+// preview deployment: api/_media.js).
 export function newMasterPath(pieceId, contentType) {
   const ext = contentType === 'image/png' ? 'png' : 'jpg';
-  return `${masterPrefix(pieceId)}${crypto.randomBytes(32).toString('hex')}.${ext}`;
+  return mediaPath(`${masterPrefix(pieceId)}${crypto.randomBytes(32).toString('hex')}.${ext}`);
 }
 
-// The piece's current scan (the newest one under its prefix), or null. A
-// scan in the private store (api/_private.js) wins; a public one is a scan
-// from before the private store existed and not moved yet.
+// Which scan is CURRENT is a durable record (second review, 2026-12-05), not
+// "the newest file under the prefix": a half-finished or racing upload can
+// never become current, and pruning keeps exactly the committed scan.
+//   master-<pieceId> (encrypted settings store): { pathname, size, width,
+//   height, format, at, previous }
+const refName = (pieceId) => `master-${pieceId}`;
+export const MASTER_GRACE_MS = 60 * 60 * 1000; // uploads younger than this are never pruned
+export const MASTER_MAX_PIXELS = 300000000;
+export const MASTER_MAX_SIDE = 40000;
+
+async function locate(pathname) {
+  if (privateEnabled()) {
+    const p = await headPrivate(pathname).catch(() => null);
+    if (p) return { ...p, private: true };
+  }
+  const h = await head(pathname).catch(() => null);
+  return h ? { ...h, private: false } : null;
+}
+
+// The piece's current scan, or null. With a committed reference, exactly
+// that file. Without one (scans from before references existed), the newest
+// file, private first: read-only; nothing is ever pruned on that basis.
 export async function findMaster(pieceId) {
   if (!validPieceId(pieceId)) return null;
-  const newest = (blobs) => blobs.slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))[0] || null;
-  if (privateEnabled()) {
-    const { blobs } = await listPrivate(masterPrefix(pieceId), 20);
-    if (blobs.length) return { ...newest(blobs), private: true };
+  const ref = await readSealed(refName(pieceId)).catch((err) => { throw err; });
+  if (ref && ref.pathname) {
+    const at = await locate(ref.pathname);
+    if (at) return { ...at, pathname: ref.pathname };
   }
-  const { blobs } = await list({ prefix: masterPrefix(pieceId), limit: 20 });
-  return blobs.length ? newest(blobs) : null;
+  const newest = (blobs) => blobs.slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))[0] || null;
+  const prefixes = isPreview() ? [mediaPath(masterPrefix(pieceId)), masterPrefix(pieceId)] : [masterPrefix(pieceId)];
+  for (const prefix of prefixes) {
+    if (privateEnabled()) {
+      const { blobs } = await listPrivate(prefix, 20);
+      if (blobs.length) return { ...newest(blobs), private: true };
+    }
+    const { blobs } = await list({ prefix, limit: 20 });
+    if (blobs.length) return newest(blobs);
+  }
+  return null;
 }
 
-// Delete every older scan of this piece once a new one has uploaded, but
-// only after confirming the new one is really there (a failed or partial
-// upload must never cost the only good scan). Returns the number removed;
-// throws if the scan to keep can't be confirmed.
-export async function pruneMasters(pieceId, keepPathname) {
+/**
+ * Check an image's decoded header: really JPEG or PNG, sane dimensions, not
+ * a decompression bomb. Reads only the first part of a large file.
+ * Returns { format, width, height } or throws a userFacing error.
+ */
+export async function inspectImage(buf, { formats = ['jpeg', 'png'], maxPixels = MASTER_MAX_PIXELS, maxSide = MASTER_MAX_SIDE, minSide = 1 } = {}) {
+  const { default: sharp } = await import('sharp');
+  let m;
+  try { m = await sharp(buf, { limitInputPixels: false, failOn: 'none' }).metadata(); } catch {
+    throw Object.assign(new Error('That file isn’t a readable image.'), { userFacing: true });
+  }
+  if (!formats.includes(m.format)) throw Object.assign(new Error(`That file is ${m.format || 'not an image'}, not ${formats.join(' or ')}.`), { userFacing: true });
+  const w = m.width || 0; const h = m.height || 0;
+  if (w < minSide || h < minSide) throw Object.assign(new Error('That image has no size.'), { userFacing: true });
+  if (w > maxSide || h > maxSide || w * h > maxPixels) throw Object.assign(new Error(`That image is too large (${w} × ${h}; the most is ${maxSide} px a side and ${Math.round(maxPixels / 1e6)} megapixels).`), { userFacing: true });
+  return { format: m.format, width: w, height: h };
+}
+
+async function headBytes(at, n = 1024 * 1024) {
+  const url = at.private ? await signedLink(at.pathname, 120) : at.url;
+  const res = await fetch(url, { headers: { Range: `bytes=0-${n - 1}` }, cache: 'no-store' });
+  if (!res.ok && res.status !== 206) throw new Error(`could not read the new scan (${res.status})`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/**
+ * Make an uploaded scan the piece's CURRENT scan, after checking it: it must
+ * exist, be this piece's, have a size, and decode as a sane JPEG/PNG. Only
+ * then is the reference switched (one conditional write). Nothing is
+ * deleted here. Returns the new reference.
+ */
+export async function commitMaster(pieceId, pathname) {
+  if (!validPieceId(pieceId) || !isMasterPathFor(pieceId, pathname)) throw Object.assign(new Error('That isn’t a scan of this piece.'), { userFacing: true });
+  assertWritable(pathname);
+  const at = await locate(pathname);
+  if (!at || !(at.size > 0)) throw Object.assign(new Error('The new scan isn’t in storage yet, so the current one was kept.'), { userFacing: true });
+  const img = await inspectImage(await headBytes({ ...at, pathname }));
+  let ref;
+  await updateSealed(refName(pieceId), (cur) => {
+    ref = { pathname, size: at.size, ...img, at: Date.now(), previous: cur && cur.pathname !== pathname ? cur.pathname : (cur && cur.previous) || '' };
+    return ref;
+  }, { tries: 8 });
+  return ref;
+}
+
+export function isMasterPathFor(pieceId, pathname) {
+  const prefix = mediaPath(masterPrefix(pieceId));
+  return typeof pathname === 'string' && pathname.startsWith(prefix) && /^[0-9a-f]{64}\.(jpg|png)$/.test(pathname.slice(prefix.length));
+}
+
+// Delete old scans of a piece: never the committed one, never one younger
+// than MASTER_GRACE_MS (another upload may be on its way to being
+// committed), and only in this deployment's own namespace. Refuses without
+// a committed reference. Returns the number removed.
+export async function pruneMasters(pieceId) {
   if (!validPieceId(pieceId)) return 0;
-  let kept = null;
-  if (privateEnabled()) kept = await headPrivate(keepPathname).catch(() => null);
-  if (!kept) kept = await head(keepPathname).catch(() => null);
-  if (!kept || !(kept.size > 0)) throw new Error('The new scan isn’t confirmed in storage yet, so the old one was kept.');
+  const ref = await readSealed(refName(pieceId));
+  if (!ref || !ref.pathname) throw Object.assign(new Error('No scan has been confirmed for this piece yet, so nothing was removed.'), { userFacing: true });
+  if (!(await locate(ref.pathname))) throw Object.assign(new Error('The confirmed scan can’t be found, so nothing was removed.'), { userFacing: true });
+  const cutoff = Date.now() - MASTER_GRACE_MS;
+  const prefix = mediaPath(masterPrefix(pieceId));
+  const stale = (b) => b.pathname !== ref.pathname && new Date(b.uploadedAt).getTime() < cutoff && mayChange(b.pathname);
   let removed = 0;
   if (privateEnabled()) {
-    const { blobs } = await listPrivate(masterPrefix(pieceId), 100);
-    const old = blobs.filter((b) => b.pathname !== keepPathname).map((b) => b.url);
-    if (old.length) { await deletePrivate(old); removed += old.length; }
+    const { blobs } = await listPrivate(prefix, 100);
+    const old = blobs.filter(stale).map((b) => b.url);
+    if (old.length) { assertWritable(old.map((u, i) => blobs.filter(stale)[i].pathname)); await deletePrivate(old); removed += old.length; }
   }
-  const { blobs } = await list({ prefix: masterPrefix(pieceId), limit: 100 });
-  const old = blobs.filter((b) => b.pathname !== keepPathname).map((b) => b.url);
-  if (old.length) { await del(old); removed += old.length; }
+  const { blobs } = await list({ prefix, limit: 100 });
+  const oldPub = blobs.filter(stale);
+  if (oldPub.length) { assertWritable(oldPub.map((b) => b.pathname)); await del(oldPub.map((b) => b.url)); removed += oldPub.length; }
   return removed;
 }
 
 /**
- * Move public scans into the private store, a few per run. Each copy is read
- * back and compared byte for byte with the original before the public one is
- * deleted; a copy that doesn't match is removed and the original kept.
- * Returns { moved, failed, left }.
+ * Move public scans into the private store, a few per run (production only).
+ * Each copy is read back and compared byte for byte (SHA-256) with the
+ * original before the public one is deleted. A private object that was
+ * ALREADY there and differs is never deleted or overwritten: both are kept
+ * and the scan is reported as a conflict for the owner. A copy this run made
+ * that doesn't verify is removed (it never became anything's current scan).
+ * Returns { moved, failed, conflicts, left }.
  */
 export async function migrateMasters({ limit = 3 } = {}) {
-  const out = { moved: 0, failed: 0, left: 0 };
-  if (!privateEnabled()) return out;
+  const out = { moved: 0, failed: 0, conflicts: 0, left: 0 };
+  if (!privateEnabled() || !maintenanceAllowed()) return out;
   const { blobs } = await list({ prefix: 'masters/', limit: 1000 });
   out.left = blobs.length;
   for (const b of blobs.slice(0, limit)) {
+    let created = false;
     try {
       const res = await fetch(`${b.url}${String(b.url).includes('?') ? '&' : '?'}v=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`read failed (${res.status})`);
@@ -119,12 +206,17 @@ export async function migrateMasters({ limit = 3 } = {}) {
       const want = crypto.createHash('sha256').update(bytes).digest('hex');
       const type = /\.png$/i.test(b.pathname) ? 'image/png' : 'image/jpeg';
       const existing = await headPrivate(b.pathname).catch(() => null);
-      if (!existing) await putPrivate(b.pathname, bytes, type);
+      if (!existing) { await putPrivate(b.pathname, bytes, type); created = true; }
       const copy = await readPrivate(b.pathname);
       const got = crypto.createHash('sha256').update(copy).digest('hex');
       if (got !== want || copy.length !== bytes.length) {
-        await deletePrivate([b.pathname]).catch(() => {});
-        throw new Error('the private copy didn’t match');
+        if (created) {
+          await deletePrivate([b.pathname]).catch(() => {});
+          throw new Error('the private copy didn’t match');
+        }
+        out.conflicts += 1;
+        console.error('scan move: a different private file already exists at', b.pathname, '- both kept');
+        continue;
       }
       await del([b.url]);
       out.moved += 1;
@@ -152,8 +244,8 @@ const copyTag = (sessionId) => crypto.createHmac('sha256', copySecret()).update(
 
 /** Delete a purchase's copy now (on a refund or a dispute, api/webhook.js). */
 export async function removePurchaseCopy(sessionId) {
-  const { blobs } = await list({ prefix: `${DOWNLOAD_PREFIX}${copyTag(sessionId)}`, limit: 10 });
-  if (blobs.length) await del(blobs.map((b) => b.url));
+  const { blobs } = await list({ prefix: mediaPath(`${DOWNLOAD_PREFIX}${copyTag(sessionId)}`), limit: 10 });
+  if (blobs.length) { assertWritable(blobs.map((b) => b.pathname)); await del(blobs.map((b) => b.url)); }
   return blobs.length;
 }
 
@@ -165,7 +257,8 @@ export async function purchaseCopy(sessionId, master) {
   }
   const ext = (String(master.pathname || master.url).match(/\.(jpe?g|png)(?:$|\?)/i) || [, 'jpg'])[1].toLowerCase();
   const tag = copyTag(sessionId);
-  const path = `${DOWNLOAD_PREFIX}${tag}.${ext}`;
+  const path = mediaPath(`${DOWNLOAD_PREFIX}${tag}.${ext}`);
+  assertWritable(path);
   try {
     const found = await head(path);
     if (found) return found;
@@ -178,9 +271,9 @@ export async function pruneDownloadCopies(days = DOWNLOAD_COPY_DAYS) {
   let removed = 0;
   let cursor;
   do {
-    const page = await list({ prefix: DOWNLOAD_PREFIX, limit: 1000, cursor });
-    const old = page.blobs.filter((b) => new Date(b.uploadedAt).getTime() < cutoff).map((b) => b.url);
-    if (old.length) { await del(old); removed += old.length; }
+    const page = await list({ prefix: mediaPath(DOWNLOAD_PREFIX), limit: 1000, cursor });
+    const oldBlobs = page.blobs.filter((b) => new Date(b.uploadedAt).getTime() < cutoff && mayChange(b.pathname));
+    if (oldBlobs.length) { assertWritable(oldBlobs.map((b) => b.pathname)); await del(oldBlobs.map((b) => b.url)); removed += oldBlobs.length; }
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);
   return removed;
@@ -393,7 +486,9 @@ export async function buildPrintFile(master, product, crop, pieceId) {
     .jpeg({ quality: 92, chromaSubsampling: '4:4:4', mozjpeg: true })
     .withMetadata({ density: 150 })
     .toBuffer();
-  const blob = await put(`prints/${pieceId}/${crypto.randomBytes(24).toString('hex')}.jpg`, out, {
+  const printPath = mediaPath(`prints/${pieceId}/${crypto.randomBytes(24).toString('hex')}.jpg`);
+  assertWritable(printPath);
+  const blob = await put(printPath, out, {
     access: 'public',
     contentType: 'image/jpeg',
     addRandomSuffix: false,

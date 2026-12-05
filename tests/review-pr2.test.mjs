@@ -235,3 +235,37 @@ test('a fulfilment that outlives its lease: the second worker never places a sec
   } finally { Date.now = realNow; }
   assert.equal(printful.filter(([m, u]) => m === 'POST' && u.endsWith('/orders')).length, 1);
 });
+
+// --- Second review (2026-12-05) --------------------------------------------
+test('an old payment with no listing round is never tied to a NEWER listing', async () => {
+  await setPiece({ status: 'available', listing: 2 }); // relisted twice since
+  const md = { ...TAGS, kind: 'original', pieceId: 'p1' }; // no `listing`: predates rounds
+  await deliver('checkout.session.completed', paid('cs_ancient', 'pi_ancient', md));
+  assert.equal((await piece()).status, 'available', 'the current listing is untouched');
+  assert.equal(await C.saleClaim('p1', 2), null, 'no claim on the current round');
+  assert.equal(refundsFor('pi_ancient'), 1, 'a payment that can’t be tied to this listing is refunded, not a sale');
+});
+test('a historical winner whose webhook arrives after a relist keeps its sale (no refund, no new sale)', async () => {
+  await setPiece({ status: 'available', listing: 1 });
+  await deliver('checkout.session.completed', paid('cs_hist', 'pi_hist', { ...TAGS, kind: 'original', pieceId: 'p1' }, {}, { metadata: { original_sale: 'won' } }));
+  assert.equal(refundsFor('pi_hist'), 0);
+  assert.equal((await piece()).status, 'available');
+});
+test('running the daily sweep twice does nothing the second time', async () => {
+  await deliver('checkout.session.completed', paid('cs_1', 'pi_1', { ...TAGS, kind: 'original', pieceId: 'p1' }));
+  paid('cs_2', 'pi_2', { ...TAGS, kind: 'original', pieceId: 'p1' });
+  await sweepSales(client());
+  const writes = stripe.calls.filter((c) => c[0] === 'paymentIntents.update' || c[0] === 'refunds.create').length;
+  const mails = mail.length;
+  await sweepSales(client());
+  assert.equal(stripe.calls.filter((c) => c[0] === 'paymentIntents.update' || c[0] === 'refunds.create').length, writes, 'no Stripe writes');
+  assert.equal(mail.length, mails, 'no emails');
+  assert.equal(refundsFor('pi_2'), 1);
+});
+test('a dispute landing during a redemption is caught too', async () => {
+  const code = gift('pi_gccc', 5000);
+  blob.hooks.beforePut = async (p) => { if (p.includes('giftledger')) stripe.state.pis.pi_gccc.latest_charge.disputed = true; };
+  const r = await redeem(client(), code, 1000, '', 'req-33333333');
+  blob.hooks.beforePut = null;
+  assert.equal(r.overdrawn, true);
+});
