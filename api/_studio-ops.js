@@ -45,7 +45,7 @@ export const DEFAULT_TAX_RATE = 25;
 
 export const EMPTY_VAULT = {
   subscriptions: [], bills: [], accounts: [], supplies: [], expenses: [],
-  budget: { categories: DEFAULT_CATEGORIES, taxRate: DEFAULT_TAX_RATE, hourlyRate: 0 }, pieceCosts: {}, updatedAt: '', rev: 0,
+  budget: { categories: DEFAULT_CATEGORIES, taxRate: DEFAULT_TAX_RATE, hourlyRate: 0 }, pieceCosts: {}, conflicts: [], updatedAt: '', rev: 0,
 };
 
 // The most a list may hold. A save past a limit is REFUSED with a clear
@@ -54,7 +54,7 @@ export const EMPTY_VAULT = {
 // body at 4.5 MB): 10,000 expenses is roughly 2.5 MB.
 export const VAULT_LIMITS = {
   subscriptions: 1000, bills: 1000, expenses: 10000, accounts: 1000, supplies: 2000,
-  pieceCosts: 5000, materialsPerPiece: 200, categories: 100,
+  pieceCosts: 5000, materialsPerPiece: 200, categories: 100, conflicts: 200,
 };
 const CYCLES = ['monthly', 'yearly', 'weekly', 'once'];
 const KEEPERS = ['Apple Passwords', 'Google Password Manager', '1Password', 'Bitwarden', 'Written down', 'Other'];
@@ -111,6 +111,7 @@ export function vaultLimitProblems(v) {
   if (Object.keys(pc).length > VAULT_LIMITS.pieceCosts) out.push(`costs for ${Object.keys(pc).length} pieces (the most is ${VAULT_LIMITS.pieceCosts})`);
   if (Object.values(pc).some((r) => count(r && r.materials) > VAULT_LIMITS.materialsPerPiece)) out.push(`a piece with more than ${VAULT_LIMITS.materialsPerPiece} materials`);
   if (count(src.budget && src.budget.categories) > VAULT_LIMITS.categories) out.push(`more than ${VAULT_LIMITS.categories} budget categories`);
+  if (count(src.conflicts) > VAULT_LIMITS.conflicts) out.push(`${count(src.conflicts)} undecided edits from two devices (decide some first; the most is ${VAULT_LIMITS.conflicts})`);
   return out;
 }
 
@@ -147,6 +148,15 @@ export function cleanVault(v) {
       id: id(r.id), name: str(r.name, 120), onHand: num(r.onHand), reorderAt: num(r.reorderAt),
       unit: str(r.unit, 30), unitCost: num(r.unitCost), source: str(r.source, 300), notes: str(r.notes, 1000),
     })),
+    // Edits made on two devices at once that the owner hasn't decided yet
+    // (js/vault-merge.js): both values kept, as JSON text, until resolved.
+    conflicts: list(src.conflicts, 200, (c) => ({
+      id: typeof c.id === 'string' && /^cf_[a-z0-9]{4,40}$/.test(c.id) ? c.id : '',
+      kind: pick(c.kind, ['field', 'deleted-here', 'deleted-there'], 'field'),
+      list: pick(c.list, ['subscriptions', 'bills', 'expenses', 'accounts', 'supplies', 'pieceCosts', 'budget'], 'expenses'),
+      recordId: str(c.recordId, 80), field: str(c.field, 60),
+      mine: str(c.mine, 8000), theirs: str(c.theirs, 8000),
+    })).filter((c) => c.id),
     updatedAt: str(src.updatedAt, 40),
     rev: Number.isInteger(src.rev) && src.rev >= 0 ? src.rev : 0,
   };
