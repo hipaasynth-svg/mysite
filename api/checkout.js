@@ -536,18 +536,36 @@ async function deliverDownload(req, res) {
       page(res, 410, 'This download link has expired', `Links work for ${DOWNLOAD_DAYS} days after buying. Email the studio and we’ll send you a fresh one.`);
       return;
     }
-    const used = Number((pi && pi.metadata && pi.metadata.downloads) || 0);
-    if (used >= MAX_DOWNLOADS) {
-      page(res, 429, 'This download link has been used up', `Each link works ${MAX_DOWNLOADS} times. Email the studio and we’ll send you a fresh one.`);
-      return;
-    }
     const master = await findMaster(md.pieceId);
     if (!master) {
       page(res, 503, 'Your file is being prepared', 'Email the studio and we’ll send your file directly.');
       return;
     }
+    // Take one of the link's MAX_DOWNLOADS uses in a single conditional write
+    // (api/_sealed.js), BEFORE handing anything out: simultaneous clicks
+    // can't share a use, and if the use can't be recorded no file is given.
+    // Older sales kept the count on the Stripe payment; it carries over.
+    const fromStripe = Number((pi && pi.metadata && pi.metadata.downloads) || 0);
+    let used = null;
+    try {
+      await updateSealed(`dl-${session.id.replace(/[^\w-]/g, '').slice(0, 120)}`, (cur) => {
+        used = null; // reset on every run: a lost race re-runs this function
+        const n = Math.max(fromStripe, cur && Number.isInteger(cur.used) ? cur.used : 0);
+        if (n >= MAX_DOWNLOADS) return undefined;
+        used = n + 1;
+        return { used, at: [...((cur && cur.at) || []), new Date().toISOString()].slice(-MAX_DOWNLOADS) };
+      }, { tries: 12 });
+    } catch (err) {
+      page(res, 503, 'Please try again in a minute', 'Your download couldn’t be counted just now, so it wasn’t started. Your link still works.');
+      return;
+    }
+    if (used === null) {
+      page(res, 429, 'This download link has been used up', `Each link works ${MAX_DOWNLOADS} times. Email the studio and we’ll send you a fresh one.`);
+      return;
+    }
     const file = await purchaseCopy(session.id, master);
-    if (pi && pi.id) await stripe.paymentIntents.update(pi.id, { metadata: { downloads: String(used + 1) } }).catch(() => {});
+    // The Dashboard copy of the count; the stored count above is the record.
+    if (pi && pi.id) await stripe.paymentIntents.update(pi.id, { metadata: { downloads: String(used) } }).catch((e) => console.error('download count mirror:', (e && e.message) || e));
     // downloadUrl makes the browser save the file instead of opening it.
     res.statusCode = 302;
     res.setHeader('Location', file.downloadUrl || file.url);
