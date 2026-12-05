@@ -34,7 +34,8 @@
       "includeFiles": "js/config.js"
     },
     "api/upload.js": {
-      "includeFiles": "js/config.js"
+      "includeFiles": "js/config.js",
+      "maxDuration": 60
     },
     "api/verify.js": {
       "includeFiles": "js/config.js"
