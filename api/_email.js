@@ -37,7 +37,7 @@
 const STUDIO_ADDRESS = (() => { try { return siteInfo().email; } catch { return ''; } })();
 const FORMSUBMIT = `https://formsubmit.co/ajax/${STUDIO_ADDRESS}`;
 import { siteInfo } from './_config.js';
-import { getSetting, zohoDc } from './_settings.js';
+import { getSetting, zohoDc, isPreviewEnv } from './_settings.js';
 // Settings come from Vercel or the admin's Connections screen (_settings.js).
 const env = (k) => getSetting(k);
 
@@ -77,6 +77,8 @@ export async function zohoTransport() {
 
 /** Email the studio. Returns true when the provider accepted the message. */
 export async function sendToStudio(subject, fields, { replyTo, toOwner = false, ownerOnly = false } = {}) {
+  // From a preview copy, say so, so a test is never mistaken for a sale.
+  if (isPreviewEnv()) subject = `[Preview] ${subject}`;
   if ((await mailProvider()) === 'zoho') {
     try {
       const t = await zohoTransport();
@@ -138,6 +140,8 @@ export async function zohoAccessToken() {
  * person is only mailed after they confirm.
  */
 export async function addToList(email, { name = '', source = 'website' } = {}) {
+  // A preview never adds a real person to the real mailing list.
+  if (isPreviewEnv()) return { listed: false, provider: 'preview' };
   if ((await listProvider()) !== 'zoho-campaigns') return { listed: false, provider: 'none' };
   const dc = zohoDc(await env('ZOHO_DC'));
   const token = await zohoAccessToken();

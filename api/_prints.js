@@ -216,6 +216,9 @@ async function placePrintOrder(stripe, sessionId, cfg) {
     throw new Error(reason);
   };
 
+  // A preview copy never places a real print order (it would print and ship,
+  // billed to the studio's Printful account), and never writes a print file.
+  if (process.env.VERCEL_ENV === 'preview') return { skipped: 'preview copy: no print order sent to Printful' };
   if (!(await getSetting('PRINTFUL_API_KEY'))) return fail('Printful isn’t connected: add its token on the admin Connections screen.');
   const product = printSettings(cfg).products.find((p) => p.id === md.printId);
   if (!product) return fail(`Print format "${md.printId}" is no longer in js/config.js.`);
