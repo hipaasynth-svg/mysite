@@ -14,10 +14,10 @@
 // its password is kept (a password manager) and whether two-step login is on.
 // One admin password must never unlock every account the business has.
 import crypto from 'node:crypto';
-import { readSealed, writeSealed } from './_sealed.js';
+import { readSealed, writeSealed, updateSealed } from './_sealed.js';
 import { readManifest } from './_manifest.js';
 import { mailProvider, listProvider, sendToStudio, zohoTransport, zohoAccessToken } from './_email.js';
-import { getSetting, getInternal, setInternal } from './_settings.js';
+import { getSetting, getInternal, updateInternal } from './_settings.js';
 import { aiComplete } from './_ai.js';
 import { siteInfo, loadConfig } from './_config.js';
 
@@ -45,7 +45,16 @@ export const DEFAULT_TAX_RATE = 25;
 
 export const EMPTY_VAULT = {
   subscriptions: [], bills: [], accounts: [], supplies: [], expenses: [],
-  budget: { categories: DEFAULT_CATEGORIES, taxRate: DEFAULT_TAX_RATE, hourlyRate: 0 }, pieceCosts: {}, updatedAt: '',
+  budget: { categories: DEFAULT_CATEGORIES, taxRate: DEFAULT_TAX_RATE, hourlyRate: 0 }, pieceCosts: {}, conflicts: [], updatedAt: '', rev: 0,
+};
+
+// The most a list may hold. A save past a limit is REFUSED with a clear
+// message (err.tooLarge); records are never dropped to fit. Sized so the
+// whole set of records stays well inside a request (Vercel caps a request
+// body at 4.5 MB): 10,000 expenses is roughly 2.5 MB.
+export const VAULT_LIMITS = {
+  subscriptions: 1000, bills: 1000, expenses: 10000, accounts: 1000, supplies: 2000,
+  pieceCosts: 5000, materialsPerPiece: 200, categories: 100, conflicts: 200,
 };
 const CYCLES = ['monthly', 'yearly', 'weekly', 'once'];
 const KEEPERS = ['Apple Passwords', 'Google Password Manager', '1Password', 'Bitwarden', 'Written down', 'Other'];
@@ -57,11 +66,11 @@ const KEEPERS = ['Apple Passwords', 'Google Password Manager', '1Password', 'Bit
 function cleanPieceCosts(m) {
   const out = {};
   if (!m || typeof m !== 'object' || Array.isArray(m)) return out;
-  Object.keys(m).slice(0, 500).forEach((pid) => {
+  Object.keys(m).forEach((pid) => {
     if (!/^[\w-]{1,64}$/.test(pid)) return;
     const r = m[pid] || {};
     out[pid] = {
-      materials: (Array.isArray(r.materials) ? r.materials : []).slice(0, 30)
+      materials: (Array.isArray(r.materials) ? r.materials : [])
         .map((x) => ({ supply: typeof (x && x.supply) === 'string' && /^[\w-]{1,64}$/.test(x.supply) ? x.supply : '', qty: Math.max(0, num(x && x.qty)) }))
         .filter((x) => x.supply),
       hours: Math.max(0, num(r.hours)),
@@ -75,7 +84,7 @@ const catId = (v) => (typeof v === 'string' && /^[a-z0-9_-]{1,40}$/.test(v) ? v 
 function cleanBudget(b) {
   if (!b || typeof b !== 'object') b = {};
   const seen = new Set();
-  const categories = (Array.isArray(b.categories) ? b.categories : DEFAULT_CATEGORIES).slice(0, 40).map((c) => ({
+  const categories = (Array.isArray(b.categories) ? b.categories : DEFAULT_CATEGORIES).map((c) => ({
     id: catId(c && c.id) || `c_${crypto.randomBytes(3).toString('hex')}`,
     name: str(c && c.name, 60) || 'Unnamed',
     monthly: Math.max(0, num(c && c.monthly)),
@@ -90,8 +99,27 @@ function cleanBudget(b) {
   };
 }
 
+// Over-limit lists in `v`, as plain sentences (empty when within limits).
+export function vaultLimitProblems(v) {
+  const src = v || {};
+  const out = [];
+  const count = (a) => (Array.isArray(a) ? a.length : 0);
+  ['subscriptions', 'bills', 'expenses', 'accounts', 'supplies'].forEach((k) => {
+    if (count(src[k]) > VAULT_LIMITS[k]) out.push(`${count(src[k]).toLocaleString('en-US')} ${k} (the most is ${VAULT_LIMITS[k].toLocaleString('en-US')})`);
+  });
+  const pc = src.pieceCosts && typeof src.pieceCosts === 'object' ? src.pieceCosts : {};
+  if (Object.keys(pc).length > VAULT_LIMITS.pieceCosts) out.push(`costs for ${Object.keys(pc).length} pieces (the most is ${VAULT_LIMITS.pieceCosts})`);
+  if (Object.values(pc).some((r) => count(r && r.materials) > VAULT_LIMITS.materialsPerPiece)) out.push(`a piece with more than ${VAULT_LIMITS.materialsPerPiece} materials`);
+  if (count(src.budget && src.budget.categories) > VAULT_LIMITS.categories) out.push(`more than ${VAULT_LIMITS.categories} budget categories`);
+  if (count(src.conflicts) > VAULT_LIMITS.conflicts) out.push(`${count(src.conflicts)} undecided edits from two devices (decide some first; the most is ${VAULT_LIMITS.conflicts})`);
+  return out;
+}
+
+// Normalizes every field. It never drops records: limits are enforced by
+// saveVault (refusing), so a set of records saved under older, higher limits
+// still loads in full.
 export function cleanVault(v) {
-  const list = (a, max, fn) => (Array.isArray(a) ? a : []).slice(0, max).map(fn);
+  const list = (a, max, fn) => (Array.isArray(a) ? a : []).map(fn);
   const src = v || {};
   return {
     subscriptions: list(src.subscriptions, 200, (r) => ({
@@ -120,7 +148,17 @@ export function cleanVault(v) {
       id: id(r.id), name: str(r.name, 120), onHand: num(r.onHand), reorderAt: num(r.reorderAt),
       unit: str(r.unit, 30), unitCost: num(r.unitCost), source: str(r.source, 300), notes: str(r.notes, 1000),
     })),
+    // Edits made on two devices at once that the owner hasn't decided yet
+    // (js/vault-merge.js): both values kept, as JSON text, until resolved.
+    conflicts: list(src.conflicts, 200, (c) => ({
+      id: typeof c.id === 'string' && /^cf_[a-z0-9]{4,40}$/.test(c.id) ? c.id : '',
+      kind: pick(c.kind, ['field', 'deleted-here', 'deleted-there'], 'field'),
+      list: pick(c.list, ['subscriptions', 'bills', 'expenses', 'accounts', 'supplies', 'pieceCosts', 'budget'], 'expenses'),
+      recordId: str(c.recordId, 80), field: str(c.field, 60),
+      mine: str(c.mine, 8000), theirs: str(c.theirs, 8000),
+    })).filter((c) => c.id),
     updatedAt: str(src.updatedAt, 40),
+    rev: Number.isInteger(src.rev) && src.rev >= 0 ? src.rev : 0,
   };
 }
 
@@ -129,22 +167,44 @@ export async function loadVault() {
   return found ? cleanVault(found) : { ...EMPTY_VAULT };
 }
 
-// Refuses (err.conflict) when the stored records have moved on since the
-// page loaded them (`input.updatedAt` is the version it loaded), so one
-// device's autosave can't overwrite another's. A failed read throws.
+// Saves the whole set of records, atomically: the write only lands if the
+// stored copy is still the one the page loaded. `input.rev` (a counter
+// bumped on every save) is the version it loaded; records saved before
+// revisions existed are matched on `updatedAt` instead. On a mismatch
+// nothing is written and err.conflict is set, with err.current holding the
+// latest copy so the page can merge its unsaved changes onto it
+// (js/vault-merge.js). The check and the write are one conditional write
+// (updateSealed), so two devices can't both pass the check. A failed read
+// throws. Past a limit: err.tooLarge, nothing written.
 export async function saveVault(input) {
-  const current = await readSealed('');
-  const have = (current && typeof current.updatedAt === 'string') ? current.updatedAt : '';
-  const base = (input && typeof input.updatedAt === 'string') ? input.updatedAt : '';
-  if (current && have !== base) {
-    const e = new Error('Your records were changed on another device since this page loaded. Nothing was saved. Reload to get the latest.');
-    e.conflict = true;
+  const problems = vaultLimitProblems(input);
+  if (problems.length) {
+    const e = new Error(`Too many records to save: ${problems.join('; ')}. Nothing was saved and nothing was removed. Export your records, then archive older ones.`);
+    e.tooLarge = true;
     throw e;
   }
-  const clean = cleanVault(input);
-  clean.updatedAt = new Date().toISOString();
-  await writeSealed('', clean);
-  return clean;
+  const baseRev = input && Number.isInteger(input.rev) ? input.rev : null;
+  const baseAt = (input && typeof input.updatedAt === 'string') ? input.updatedAt : '';
+  let saved = null;
+  await updateSealed('', (current) => {
+    if (current) {
+      const haveRev = Number.isInteger(current.rev) ? current.rev : 0;
+      const haveAt = typeof current.updatedAt === 'string' ? current.updatedAt : '';
+      const same = haveRev > 0 && baseRev !== null ? haveRev === baseRev : haveAt === baseAt;
+      if (!same) {
+        const e = new Error('Your records were changed on another device since this page loaded. Nothing was saved yet: your changes are kept on this page, ready to merge.');
+        e.conflict = true;
+        e.current = cleanVault(current);
+        throw e;
+      }
+    }
+    const clean = cleanVault(input);
+    clean.rev = (current && Number.isInteger(current.rev) ? current.rev : 0) + 1;
+    clean.updatedAt = new Date().toISOString();
+    saved = clean;
+    return clean;
+  });
+  return saved;
 }
 
 // ------------------------------------------------------- what's running
@@ -412,10 +472,7 @@ export const SETUP_CONFIRMS = ['email', 'test-purchase'];
 
 export async function setupConfirm(item, value) {
   if (!SETUP_CONFIRMS.includes(item)) throw new Error('Unknown item');
-  const cur = (await getInternal('setup')) || {};
-  const next = { ...cur, [item]: value ? new Date().toISOString() : '' };
-  await setInternal('setup', next);
-  return next;
+  return updateInternal('setup', (cur) => ({ ...(cur || {}), [item]: value ? new Date().toISOString() : '' }));
 }
 
 export async function setupStatus(known = {}) {

@@ -166,6 +166,11 @@
 
   // ------------------------------------------------------------ state
   var vault = null;
+  // The last copy the server confirmed (loaded or saved): the common base for
+  // merging this page's edits onto another device's (js/vault-merge.js).
+  var base = null;
+  var merges = 0;
+  function clone(v) { return v ? JSON.parse(JSON.stringify(v)) : null; }
   var lastChecks = [];
   var statusAlerts = [];
   var vaultAlerts = [];
@@ -184,6 +189,7 @@
         statusAlerts = (d.alerts || []).filter(function (a) { return a.section === 'status' || a.section === 'store'; });
         vaultAlerts = (d.alerts || []).filter(function (a) { return a.section !== 'status' && a.section !== 'store'; });
         vault = d.vault || null;
+        base = clone(vault);
         totals = d.totals || null;
         checkedAt = d.checkedAt || '';
         if (d.vaultError) TYPES.forEach(function (t) { t.summaryEl.textContent = d.vaultError; });
@@ -208,12 +214,39 @@
     saveTimer = setTimeout(function () {
       if (inFlight) { again = true; return; }
       inFlight = true;
-      fetch('/api/studio', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ action: 'vault-save', vault: vault }) })
+      var sent = clone(vault);
+      fetch('/api/studio', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ action: 'vault-save', vault: sent }) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
         .then(function (res) {
-          if (res.status === 409) { stale = true; throw new Error((res.d.error || 'Changed on another device.') + ' (Reload the page.)'); }
+          if (res.status === 409) {
+            // Another device saved first. Merge this page's edits onto its
+            // copy (nothing typed here is dropped) and save again; after a
+            // few merges in a row, stop and ask for a reload instead of looping.
+            if (res.d.current && window.VaultMerge && merges < 3) {
+              merges += 1;
+              var m = window.VaultMerge.merge(base, vault, res.d.current);
+              vault = m.vault;
+              base = clone(res.d.current);
+              again = true;
+              saveState = m.conflicts.length
+                ? 'Merged with changes from another device. ' + m.conflicts.length + ' change' + (m.conflicts.length === 1 ? ' needs' : 's need') + ' you to pick which to keep (top of the page). Saving…'
+                : 'Merged with changes from another device. Saving…';
+              renderAll();
+              renderSaveState();
+              return;
+            }
+            stale = true;
+            throw new Error((res.d.error || 'Changed on another device.') + ' Copy anything you typed, then reload the page.');
+          }
           if (!res.ok) throw new Error([res.d.error, res.d.detail].filter(Boolean).join(': '));
-          if (res.d.vault && res.d.vault.updatedAt) vault.updatedAt = res.d.vault.updatedAt;
+          merges = 0;
+          if (res.d.vault) {
+            vault.updatedAt = res.d.vault.updatedAt;
+            vault.rev = res.d.vault.rev;
+            base = clone(sent);
+            base.updatedAt = res.d.vault.updatedAt;
+            base.rev = res.d.vault.rev;
+          }
           notify('saved');
           totals = res.d.totals || totals;
           vaultAlerts = (res.d.alerts || []).filter(function (a) { return a.section !== 'status' && a.section !== 'store'; });
@@ -468,6 +501,7 @@
     refresh.addEventListener('click', function () { refresh.textContent = 'Checking…'; load(); });
     head.appendChild(refresh);
     bar.appendChild(head);
+    renderConflicts();
 
     // The one problem that costs sales outright gets a banner of its own.
     var pay = lastChecks.filter(function (c) { return c.id === 'stripe' && c.state === 'error'; })[0];
@@ -529,6 +563,43 @@
       }
     }
   }
+
+  // Edits made on two devices at once that touch the same thing: both values
+  // are kept (js/vault-merge.js) until the owner picks one here.
+  var LIST_LABEL = { subscriptions: 'Subscription', bills: 'Bill', expenses: 'Expense', accounts: 'Login', supplies: 'Supply', pieceCosts: 'Piece cost', budget: 'Budget' };
+  function show(json) { if (json === '') return '(blank)'; try { var v = JSON.parse(json); return typeof v === 'object' ? (v && (v.name || v.what) ? String(v.name || v.what) : JSON.stringify(v)) : String(v); } catch (e) { return json; } }
+  function recordName(c) {
+    var rows = Array.isArray(vault[c.list]) ? vault[c.list] : [];
+    var r = rows.filter(function (x) { return x && x.id === c.recordId; })[0];
+    return (r && (r.name || r.what)) || c.recordId;
+  }
+  function renderConflicts() {
+    var list = (vault && vault.conflicts) || [];
+    if (!list.length) return;
+    var box = el('div', 'ops-conflicts');
+    box.appendChild(el('strong', 'is-critical', list.length + ' change' + (list.length === 1 ? '' : 's') + ' made on two devices at once. Nothing was lost: pick which to keep.'));
+    list.forEach(function (c) {
+      var row = el('div', 'ops-conflict');
+      var what = (LIST_LABEL[c.list] || c.list) + ' “' + recordName(c) + '”';
+      var a; var b;
+      if (c.kind === 'deleted-there') { row.appendChild(el('p', '', what + ' was deleted on another device but edited here.')); a = 'Keep it'; b = 'Delete it'; }
+      else if (c.kind === 'deleted-here') { row.appendChild(el('p', '', what + ' was deleted here but edited on another device.')); a = 'Delete it'; b = 'Keep their edit'; }
+      else { row.appendChild(el('p', '', what + ', ' + c.field + ': this device ' + show(c.mine) + ', other device ' + show(c.theirs) + '.')); a = 'Use ' + show(c.mine); b = 'Use ' + show(c.theirs); }
+      [['mine', a], ['theirs', b]].forEach(function (opt) {
+        var btn = el('button', 'btn btn-secondary', opt[1]);
+        btn.type = 'button';
+        btn.addEventListener('click', function () { vault = window.VaultMerge.resolve(vault, c.id, opt[0]); renderAll(); save(); });
+        row.appendChild(btn);
+      });
+      box.appendChild(row);
+    });
+    bar.appendChild(box);
+  }
+
+  // Never leave with unsaved changes without a warning.
+  window.addEventListener('beforeunload', function (e) {
+    if (saveState && saveState !== 'Saved' && saveState.indexOf('Saved') !== 0) { e.preventDefault(); e.returnValue = ''; }
+  });
 
   function renderAll() {
     renderBar();

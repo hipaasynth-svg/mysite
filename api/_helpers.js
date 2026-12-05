@@ -13,7 +13,7 @@
 //   • Removing a helper stops their key within about 15 seconds everywhere.
 //   • Sign-ins and saves are logged, so the owner can see who did what.
 import crypto from 'node:crypto';
-import { readSealed, writeSealed } from './_sealed.js';
+import { readSealed, updateSealed } from './_sealed.js';
 
 const FILE = 'helpers';
 const MAX_HELPERS = 10;
@@ -36,11 +36,23 @@ async function load(fresh = false) {
   cache = { at: Date.now(), data };
   return data;
 }
-async function save(data) {
-  data.log = data.log.slice(-MAX_LOG);
-  await writeSealed(FILE, data);
-  cache = { at: Date.now(), data };
+// Change the helper list atomically (updateSealed): `fn` edits the current
+// list in place and returns its result; returning `undefined` from the
+// mutation means nothing changes. A lost race re-runs `fn` on the newer
+// list, so two owners' (or devices') changes at once both stick.
+async function change(fn) {
+  let result;
+  const written = await updateSealed(FILE, (cur) => {
+    const data = clean(cur);
+    result = fn(data);
+    if (result === NOTHING) return undefined;
+    data.log = data.log.slice(-MAX_LOG);
+    return data;
+  });
+  cache = { at: Date.now(), data: clean(written) };
+  return result;
 }
+const NOTHING = Symbol('nothing');
 
 const KEY_RE = /^h1\.([a-z0-9]{8})\.([A-Za-z0-9_-]{43})$/;
 export const looksLikeHelperKey = (k) => typeof k === 'string' && KEY_RE.test(k);
@@ -70,52 +82,56 @@ export async function listHelpers() {
 export async function addHelper({ name, prices }) {
   const n = String(name || '').trim().slice(0, 60);
   if (!n) throw new Error('Give your helper a name, so you can tell who did what.');
-  const data = await load(true);
-  if (data.helpers.length >= MAX_HELPERS) throw new Error(`You can have up to ${MAX_HELPERS} helpers. Remove one first.`);
-  let id;
-  do { id = crypto.randomBytes(6).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(8, '0').slice(0, 8); }
-  while (data.helpers.some((h) => h.id === id));
-  const key = `h1.${id}.${crypto.randomBytes(32).toString('base64url')}`;
-  const h = { id, name: n, prices: prices === true, hash: sha(key), added: new Date().toISOString(), lastSeen: null };
-  data.helpers.push(h);
-  data.log.push({ at: h.added, who: 'Owner', what: `Added ${n}${h.prices ? ' (can change prices)' : ''}` });
-  await save(data);
-  return { helper: view(h), key };
+  // The key is made once, outside the (possibly repeated) change.
+  const secret = crypto.randomBytes(32).toString('base64url');
+  return change((data) => {
+    if (data.helpers.length >= MAX_HELPERS) throw new Error(`You can have up to ${MAX_HELPERS} helpers. Remove one first.`);
+    let id;
+    do { id = crypto.randomBytes(6).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(8, '0').slice(0, 8); }
+    while (data.helpers.some((h) => h.id === id));
+    const key = `h1.${id}.${secret}`;
+    const h = { id, name: n, prices: prices === true, hash: sha(key), added: new Date().toISOString(), lastSeen: null };
+    data.helpers.push(h);
+    data.log.push({ at: h.added, who: 'Owner', what: `Added ${n}${h.prices ? ' (can change prices)' : ''}` });
+    return { helper: view(h), key };
+  });
 }
 
 export async function updateHelper(id, { prices }) {
-  const data = await load(true);
-  const h = data.helpers.find((x) => x.id === id);
-  if (!h) throw new Error('That helper was already removed.');
-  h.prices = prices === true;
-  data.log.push({ at: new Date().toISOString(), who: 'Owner', what: `${h.prices ? 'Let' : 'Stopped'} ${h.name} ${h.prices ? 'change' : 'changing'} prices` });
-  await save(data);
-  return view(h);
+  return change((data) => {
+    const h = data.helpers.find((x) => x.id === id);
+    if (!h) throw new Error('That helper was already removed.');
+    h.prices = prices === true;
+    data.log.push({ at: new Date().toISOString(), who: 'Owner', what: `${h.prices ? 'Let' : 'Stopped'} ${h.name} ${h.prices ? 'change' : 'changing'} prices` });
+    return view(h);
+  });
 }
 
 export async function removeHelper(id) {
-  const data = await load(true);
-  const h = data.helpers.find((x) => x.id === id);
-  if (!h) return false;
-  data.helpers = data.helpers.filter((x) => x.id !== id);
-  data.log.push({ at: new Date().toISOString(), who: 'Owner', what: `Removed ${h.name}. Their key no longer works.` });
-  await save(data);
-  return true;
+  const removed = await change((data) => {
+    const h = data.helpers.find((x) => x.id === id);
+    if (!h) return NOTHING;
+    data.helpers = data.helpers.filter((x) => x.id !== id);
+    data.log.push({ at: new Date().toISOString(), who: 'Owner', what: `Removed ${h.name}. Their key no longer works.` });
+    return true;
+  });
+  return removed === true;
 }
 
 /** Record something a helper did. Best effort: never blocks their work. */
 export async function logHelper(who, what, { signIn = false } = {}) {
   try {
-    const data = await load(true);
-    const h = data.helpers.find((x) => x.id === who.id);
-    if (!h) return;
-    const now = new Date();
-    // A sign-in is logged at most once an hour, so reloading the page
-    // doesn't fill the log.
-    if (signIn && h.lastSeen && now - new Date(h.lastSeen) < 3600 * 1000) return;
-    h.lastSeen = now.toISOString();
-    data.log.push({ at: h.lastSeen, who: h.name, what });
-    await save(data);
+    await change((data) => {
+      const h = data.helpers.find((x) => x.id === who.id);
+      if (!h) return NOTHING;
+      const now = new Date();
+      // A sign-in is logged at most once an hour, so reloading the page
+      // doesn't fill the log.
+      if (signIn && h.lastSeen && now - new Date(h.lastSeen) < 3600 * 1000) return NOTHING;
+      h.lastSeen = now.toISOString();
+      data.log.push({ at: h.lastSeen, who: h.name, what });
+      return true;
+    });
   } catch { /* the log is a convenience, not a gate */ }
 }
 

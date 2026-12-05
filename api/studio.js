@@ -431,7 +431,8 @@ async function vaultSave(body, res) {
     const vault = await saveVault(body.vault);
     res.status(200).json({ ok: true, vault, totals: vaultTotals(vault), alerts: buildAlerts({ vault, checks: [], manifest: null }) });
   } catch (err) {
-    if (err.conflict) { res.status(409).json({ error: err.message, reload: true }); return; }
+    if (err.conflict) { res.status(409).json({ error: err.message, conflict: true, current: err.current || null }); return; }
+    if (err.tooLarge) { res.status(413).json({ error: err.message, tooLarge: true }); return; }
     res.status(500).json({ error: 'Couldn’t save', detail: String(err.message || err) });
   }
 }
