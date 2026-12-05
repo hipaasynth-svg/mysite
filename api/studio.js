@@ -30,21 +30,22 @@ import { aiComplete, aiSearch } from './_ai.js';
 import { localPlace, siteInfo } from './_config.js';
 import { agentSystem, buildAgentData, summarizeSales, agentPrompt, searchRules, localAdsQuestion, DEFAULT_INSTRUCTIONS, MAX_INSTRUCTIONS } from './_agent.js';
 import { sendToStudio } from './_email.js';
-import { getSetting, settingsView, saveSettings, getInternal, setInternal } from './_settings.js';
+import { getSetting, settingsView, saveSettings, getInternal, setInternal, updateInternal } from './_settings.js';
+import { sweepSales } from './webhook.js';
 
 // The writing assistant can be Grok, Claude or ChatGPT (api/_ai.js); the
 // service, key and model are set on the admin's Connections screen.
 
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-// Vercel Cron calls GET /api/studio?digest=1 each morning. With CRON_SECRET
-// set in Vercel, the call must carry it ("Authorization: Bearer …"). Without
-// it, Vercel's scheduler is recognised by its user agent; that can be faked,
-// but the worst a fake call can do is email the owner their own alerts, and
-// it never sends more than once in 20 hours.
+// Vercel Cron calls GET /api/studio?digest=1 each morning, carrying
+// "Authorization: Bearer <CRON_SECRET>" (Vercel adds it when CRON_SECRET is
+// set in the project). CRON_SECRET is REQUIRED: without it the job refuses
+// to run and the setup checklist says so. (It used to fall back to trusting
+// a "vercel-cron" user agent, which anyone can send.)
 function isCron(req) {
   const secret = (process.env.CRON_SECRET || '').trim();
-  if (!secret) return /vercel-cron/i.test(String(req.headers['user-agent'] || ''));
+  if (secret.length < 16) return false;
   const got = String(req.headers.authorization || '');
   const want = `Bearer ${secret}`;
   return got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
@@ -53,15 +54,29 @@ function isCron(req) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET' && req.query && req.query.digest) {
-    if (!isCron(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    // Every morning: delete paid-download copies past their week (_prints.js).
+    if (!isCron(req)) {
+      res.status(401).json({ error: (process.env.CRON_SECRET || '').trim().length < 16 ? 'CRON_SECRET (16+ characters) is not set, so the daily job is off.' : 'Unauthorized' });
+      return;
+    }
+    // Every morning: finish any paid order whose webhook never arrived or
+    // stopped partway (webhook.js sweepSales; idempotent), then delete
+    // paid-download copies past their week (_prints.js).
+    const secret = await getSetting('STRIPE_SECRET_KEY');
+    const sweep = secret ? await sweepSales(new Stripe(secret)).catch((err) => ({ error: String((err && err.message) || err) })) : { skipped: 'Stripe not connected' };
     await pruneDownloadCopies().catch((err) => console.error('download cleanup failed:', err && err.message));
     try {
-      const last = Number(await getInternal('lastDigest')) || 0;
-      if (Date.now() - last < 20 * 3600 * 1000) { res.status(200).json({ sent: false, reason: 'already sent today' }); return; }
-      await setInternal('lastDigest', Date.now());
-      res.status(200).json(await sendDigest());
-    } catch (err) { res.status(500).json({ error: String(err.message || err) }); }
+      // Claimed atomically, so two overlapping runs can't both send it.
+      let mine = false;
+      await updateInternal('lastDigest', (cur) => {
+        mine = false; // reset on every run: a lost race re-runs this function
+        const last = Number(cur) || 0;
+        if (Date.now() - last < 20 * 3600 * 1000) return cur;
+        mine = true;
+        return Date.now();
+      });
+      if (!mine) { res.status(200).json({ sent: false, reason: 'already sent today', sweep }); return; }
+      res.status(200).json({ ...(await sendDigest()), sweep });
+    } catch (err) { res.status(500).json({ error: String(err.message || err), sweep }); }
     return;
   }
   if (req.method !== 'POST') {

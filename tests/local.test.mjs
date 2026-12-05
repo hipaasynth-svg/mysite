@@ -39,15 +39,30 @@ test('Buy Now still ships, exactly as before', async () => {
   assert.equal(s.phone_number_collection, undefined);
 });
 
+// Rewritten in commercial-readiness PR 2. This test used to assert that an
+// open checkout was handed to WHOEVER asked next ("reuses its own kind"),
+// which shared one buyer's checkout with a stranger. The stricter rule: a
+// buyer's own browser gets its own checkout back (still never across kinds);
+// a different buyer is told the piece is being checked out.
 test('an open shipping checkout is not handed to a pickup buyer (and vice versa)', async () => {
-  stripe.state.open = [{ id: 'cs_open', url: 'https://checkout.stripe.test/open', amount_subtotal: 30800, metadata: { pieceId: 'p1', kind: 'original' } }];
-  await call(checkout, { body: { pieceId: 'p1', how: 'local' }, headers: { host: 'www.example.test' } });
-  assert.equal(created().length, 1, 'a new local session, not the open shipping one');
-  stripe.reset();
-  stripe.state.open = [{ id: 'cs_open', url: 'https://checkout.stripe.test/open', amount_subtotal: 30800, metadata: { pieceId: 'p1', kind: 'original', fulfillment: 'local' } }];
-  const r = await call(checkout, { body: { pieceId: 'p1', how: 'local' }, headers: { host: 'www.example.test' } });
-  assert.equal(r.body.url, 'https://checkout.stripe.test/open', 'reuses its own kind');
-  assert.equal(created().length, 0);
+  const buyerA = { host: 'www.example.test', cookie: 'cc_buyer=AAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
+  const first = await call(checkout, { body: { pieceId: 'p1' }, headers: buyerA });
+  assert.equal(first.code, 200);
+  assert.equal(created().length, 1);
+  // Same buyer, another kind: a new local session, not their shipping one.
+  await call(checkout, { body: { pieceId: 'p1', how: 'local' }, headers: buyerA });
+  assert.equal(created().length, 2, 'a new local session, not the open shipping one');
+  assert.equal(created()[1].metadata.fulfillment, 'local');
+  // Same buyer, same kind: their own checkout back, nothing new created.
+  const again = await call(checkout, { body: { pieceId: 'p1', how: 'local' }, headers: buyerA });
+  assert.equal(again.code, 200);
+  assert.equal(created().length, 2, 'reuses its own kind, for the same buyer only');
+  // Someone else: told it's being checked out, never handed buyer A's checkout.
+  const other = await call(checkout, { body: { pieceId: 'p1', how: 'local' }, headers: { host: 'www.example.test', cookie: 'cc_buyer=BBBBBBBBBBBBBBBBBBBBBBBBBBBB' } });
+  assert.equal(other.code, 409);
+  assert.equal(other.body.busy, true);
+  assert.equal(other.body.url, undefined);
+  assert.equal(created().length, 2);
 });
 
 test('a junk "how" falls back to shipping', async () => {

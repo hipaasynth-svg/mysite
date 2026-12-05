@@ -9,6 +9,7 @@
 // `price` of the listed pieces (paintings or sculptures), and writes it back.
 // Nothing else in the manifest is touched. `dryRun: true` reports the change
 // without saving.
+import { claimSale, releaseManualSale } from './_claims.js';
 import { isOwner, hasPriceToken, whoIs } from './_auth.js';
 import { limitHelperSave, logHelper } from './_helpers.js';
 import { EMPTY_MANIFEST, writeManifest, readManifestForWrite } from './_manifest.js';
@@ -237,11 +238,38 @@ export default async function handler(req, res) {
     helperNote = limited.summary;
   }
 
+  // Sales bookkeeping for originals (api/_claims.js). The listing round
+  // comes from the STORED copy, never the browser: relisting a sold piece
+  // starts a fresh round (so it can be sold again), and marking a piece Sold
+  // by hand (sold in person) takes that round's sale claim, so an online
+  // payment for it arriving at the same moment is refunded, not a second sale.
+  const prevById = new Map([...(cur.manifest.paintings || []), ...(cur.manifest.sculptures || [])].map((p) => [p.id, p]));
+  const manualClaims = [];
+  const stamp = (list) => (list || []).map((p) => {
+    const prev = prevById.get(p.id);
+    let listing = prev && Number.isInteger(prev.listing) ? prev.listing : 0;
+    const was = prev ? (prev.status || 'available') : 'available';
+    const now = p.status || 'available';
+    if (prev && was === 'sold' && now !== 'sold') listing += 1;
+    if (now === 'sold' && was !== 'sold') manualClaims.push({ id: p.id, round: listing });
+    const next = { ...p };
+    if (listing) next.listing = listing; else delete next.listing;
+    return next;
+  });
+  manifest = { ...manifest, paintings: stamp(manifest.paintings), sculptures: stamp(manifest.sculptures) };
+  const taken = [];
+  for (const c of manualClaims) {
+    const { won } = await claimSale(c.id, c.round, { manual: true, by: who.role === 'helper' ? `helper:${who.id}` : 'owner' });
+    if (won) taken.push(c);
+  }
+
   try {
     const rev = await writeManifest(manifest, { etag: cur.etag });
     if (helperNote) await logHelper(who, helperNote);
     res.status(200).json({ ok: true, rev });
   } catch (err) {
+    // Nothing was saved: give back any by-hand sale claims taken above.
+    for (const c of taken) await releaseManualSale(c.id, c.round).catch(() => {});
     if (err.conflict) { res.status(409).json({ error: 'Another save landed at the same moment. Nothing was saved. Reload and try again.', reload: true }); return; }
     res.status(500).json({ error: 'Save failed', detail: String(err && err.message || err) });
   }

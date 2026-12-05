@@ -17,6 +17,8 @@
 import crypto from 'node:crypto';
 import { list, del, put, copy, head } from '@vercel/blob';
 import { SITE_TAG } from './_gift.js';
+import { ownership, isOurs } from './_install.js';
+import { beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { sendToStudio } from './_email.js';
 import { cleanCrop, centeredCrop, cropToPixels, printFileSize, enlargement } from '../js/print-prep-math.js';
 import { getSetting } from './_settings.js';
@@ -164,10 +166,35 @@ function recipientFrom(session) {
  * Printful's own external_id both say whether it was already placed. Throws
  * on failure so the webhook answers 500 and Stripe retries.
  */
+// Only one request at a time may place a given order: two webhook
+// deliveries (or a delivery and the daily sweep) arriving together both
+// passed the "already placed?" checks before either placed it. The lease
+// (api/_claims.js) lets exactly one through; the other fails with a retry,
+// and by then the order id is stamped. Printful's external_id (the
+// PaymentIntent id) is the second guard.
 export async function fulfillPrint(stripe, sessionId, cfg) {
+  const lease = `print-${String(sessionId).replace(/[^\w-]/g, '').slice(0, 80)}`;
+  if (!(await beginOnce(lease))) {
+    const e = new Error('This print order is being placed by another request; Stripe will retry.');
+    e.retry = true;
+    throw e;
+  }
+  let result;
+  try {
+    result = await placePrintOrder(stripe, sessionId, cfg);
+  } catch (err) {
+    await abandonOnce(lease).catch(() => {});
+    throw err;
+  }
+  // Done for good once an order exists; otherwise (not paid yet) let a later try in.
+  if (result && (result.placed || result.already)) await finishOnce(lease); else await abandonOnce(lease);
+  return result;
+}
+
+async function placePrintOrder(stripe, sessionId, cfg) {
   const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent'] });
   const md = session.metadata || {};
-  if (md.site !== SITE_TAG || md.kind !== 'print') return { skipped: 'not a print order' };
+  if (md.kind !== 'print' || !isOurs(await ownership(md))) return { skipped: 'not a print order' };
   if (session.payment_status !== 'paid') return { skipped: 'not paid yet' };
   const pi = session.payment_intent && typeof session.payment_intent === 'object' ? session.payment_intent : null;
   if (!pi) throw new Error('Paid print order has no PaymentIntent.');

@@ -24,3 +24,35 @@ Every change that affects an installation is listed here. The version is in
 - Encrypted files: one version check per read, content verified against it;
   moving a legacy (admin-password) file under STUDIO_DATA_KEY never
   overwrites a newer copy.
+
+### Payment integrity (PR 2)
+- Originals: exactly one payment can win a piece. The winner is a durable
+  claim (one conditional write); every other payment for that listing round
+  is refunded once (stable idempotency key) and the studio is told. A
+  winner's retries can't refund it; a crash between steps is finished by the
+  next delivery or the daily sweep.
+- Checkout holds: the first buyer holds a piece for their 30-minute
+  checkout; the same browser gets its own checkout back; anyone else is told
+  it's being checked out. (Before, the open checkout was handed to whoever
+  asked next.)
+- Marking a piece Sold by hand takes the sale claim, so an online payment
+  arriving at the same moment is refunded; relisting starts a fresh round.
+- Delayed payments (bank debits) reserve the piece while clearing, and
+  release it if the payment fails.
+- Installation isolation: every new session and payment is tagged with a
+  stable installation id and environment (INSTALLATION_ID, or one made once
+  and kept). Webhooks, gift lookups, downloads and print fulfilment act only
+  on this installation's payments; a foreign print or download no longer
+  falls through to original-sale handling. Older payments still match by
+  their domain tag (and PREVIOUS_SITE_DOMAINS after a move).
+- Gift certificates: redemptions go through an atomic ledger with one id per
+  button press: no over-redemption under concurrency, no double redemption
+  on retry, full history kept outside Stripe's 500-character metadata.
+  Stamping a code never writes a balance. New codes are signed with
+  GIFT_CODE_SECRET or a key derived from STUDIO_DATA_KEY, not the Stripe key.
+- Return addresses (success, cancel, receipt and download links) come from
+  the configured site address, never from Origin/Host/X-Forwarded headers.
+- Print orders: a lease lets one request place an order at a time.
+- Daily job: CRON_SECRET is required (the user-agent fallback is gone); it
+  now also runs a reconciliation sweep of the last 3 days of checkouts; the
+  morning email is claimed atomically.

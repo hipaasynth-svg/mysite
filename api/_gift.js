@@ -13,6 +13,9 @@
 // The code is derived from the Checkout Session id with an HMAC, so the
 // success page and the webhook (which can run at the same moment) always
 // compute the SAME code — no race, nothing to store first.
+import { LEGACY_SITE_TAG, ownership, isOurs, installTags } from './_install.js';
+import { readSealed, updateSealed } from './_sealed.js';
+import { beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { siteInfo } from './_config.js';
 import crypto from 'node:crypto';
 import { sendToStudio } from './_email.js';
@@ -20,7 +23,9 @@ import { getSettingCached } from './_settings.js';
 
 // Tags this site's Stripe payments, so a Stripe account shared with another
 // site only ever handles its own. Changing it orphans earlier gift codes.
-export const SITE_TAG = (() => { try { return siteInfo().domain || 'site'; } catch { return 'site'; } })();
+// The old domain-based tag. New payments carry an installation id instead
+// (api/_install.js); this is kept so payments tagged before that still match.
+export const SITE_TAG = LEGACY_SITE_TAG;
 
 // No 0/O, 1/I/L — easy to read aloud and type from a printed card.
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -37,8 +42,18 @@ export function giftSettings(cfg) {
 // exist, or old codes stop matching. A Stripe key set in Vercel wins; a key
 // saved on the Connections screen is used when there isn't one (callers have
 // already awaited getSetting('STRIPE_SECRET_KEY'), so it's in the cache).
+// Signing secret for NEW codes, in order: GIFT_CODE_SECRET in Vercel; one
+// derived from STUDIO_DATA_KEY (stable: never tied to the Stripe key, which
+// changes when keys are rolled or test mode becomes live); and, only for an
+// older installation without either, the Stripe key as before. A code is
+// stamped on its payment the first time it's made (stampGift) and is looked
+// up by that stamp from then on, so changing the secret never changes a code
+// a buyer has already been given.
 function codeSecret() {
-  return process.env.GIFT_CODE_SECRET || process.env.STRIPE_SECRET_KEY || getSettingCached('STRIPE_SECRET_KEY') || '';
+  if (process.env.GIFT_CODE_SECRET) return process.env.GIFT_CODE_SECRET;
+  const dataKey = String(process.env.STUDIO_DATA_KEY || '').trim();
+  if (dataKey) return crypto.createHmac('sha256', dataKey).update('gift-code-secret-v1').digest('hex');
+  return process.env.STRIPE_SECRET_KEY || getSettingCached('STRIPE_SECRET_KEY') || '';
 }
 
 export function codeFor(sessionId) {
@@ -84,7 +99,7 @@ export async function stampGift(stripe, sessionOrId) {
   const id = typeof sessionOrId === 'string' ? sessionOrId : sessionOrId.id;
   const session = await stripe.checkout.sessions.retrieve(id, { expand: ['payment_intent'] });
   const md = session.metadata || {};
-  if (md.kind !== 'gift' || md.site !== SITE_TAG) return null;
+  if (md.kind !== 'gift' || !isOurs(await ownership(md))) return null;
 
   const base = {
     to: md.to || '',
@@ -103,13 +118,20 @@ export async function stampGift(stripe, sessionOrId) {
 
   const updates = {};
   if (!piMeta.gift_code) {
+    // Only the code: the redeemed amount lives in the ledger (giftLedger),
+    // and stamping never writes a balance, so a late or repeated stamp can't
+    // reset one.
     updates.gift_code = code;
-    updates.gift_redeemed = '0';
     if (buyerEmail) updates.gift_buyer_email = buyerEmail.slice(0, 500);
   }
-  if (piMeta.gift_notified !== '1' && await notifyStudio(cert)) updates.gift_notified = '1';
-  if (Object.keys(updates).length) {
-    await stripe.paymentIntents.update(pi.id, { metadata: updates });
+  if (Object.keys(updates).length) await stripe.paymentIntents.update(pi.id, { metadata: updates });
+  // One email, even when the webhook and the success page arrive together.
+  if (piMeta.gift_notified !== '1' && await beginOnce(`gift-sold-${pi.id}`)) {
+    let sent = false;
+    try { sent = await notifyStudio(cert); } finally {
+      if (sent) await finishOnce(`gift-sold-${pi.id}`); else await abandonOnce(`gift-sold-${pi.id}`);
+    }
+    if (sent) await stripe.paymentIntents.update(pi.id, { metadata: { gift_notified: '1' } });
   }
   return cert;
 }
@@ -126,8 +148,19 @@ export async function findByCode(stripe, code) {
   if (!found) return null;
   const pi = await stripe.paymentIntents.retrieve(found.id, { expand: ['latest_charge'] });
   const md = pi.metadata || {};
+  // Only this installation's certificates (api/_install.js). A code from
+  // another site sharing the Stripe account is "not found" here.
+  const owner = await ownership(md);
+  if (!isOurs(owner)) return null;
+  // Tag an older certificate with this installation, so moving the site to a
+  // new domain later can't orphan it. Best effort: the lookup works either way.
+  if (owner === 'legacy') {
+    await stripe.paymentIntents.update(pi.id, { metadata: await installTags() }).catch(() => {});
+  }
   const charge = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
-  const redeemed = Math.max(0, parseInt(md.gift_redeemed || '0', 10) || 0);
+  const ledger = await readSealed(ledgerFile(pi.id));
+  const fromStripe = Math.max(0, parseInt(md.gift_redeemed || '0', 10) || 0);
+  const redeemed = ledger && Number.isInteger(ledger.redeemedCents) ? ledger.redeemedCents : fromStripe;
   const refunded = charge ? charge.amount_refunded : 0;
   return {
     paymentIntentId: pi.id,
@@ -143,28 +176,66 @@ export async function findByCode(stripe, code) {
     from: md.from || '',
     buyerEmail: md.gift_buyer_email || '',
     log: md.gift_log || '',
+    history: ledger && Array.isArray(ledger.entries) ? ledger.entries : [],
+    stripeRedeemedCents: fromStripe,
     purchasedAt: pi.created,
   };
 }
 
-/** Record a redemption against a code. Throws with a readable message. */
-export async function redeem(stripe, code, amountCents, note) {
+/**
+ * Record a redemption against a code. Throws with a readable message.
+ *
+ * The balance check and the redemption are ONE conditional write to the
+ * certificate's ledger (updateSealed): two redemptions at once can't both
+ * spend the same balance. `requestId` (one per button press, reused when the
+ * same request is retried) makes a retry a no-op instead of a second
+ * redemption. The ledger keeps every entry (Stripe metadata only holds 500
+ * characters); Stripe's gift_redeemed/gift_log are a copy for the Dashboard.
+ * A certificate redeemed before the ledger existed starts from Stripe's
+ * gift_redeemed; the ledger is only ever created once (create-only write),
+ * so starting it can't reset a balance.
+ */
+export async function redeem(stripe, code, amountCents, note, requestId = '') {
   const cert = await findByCode(stripe, code);
   if (!cert) throw new Error('No gift certificate found with that code.');
   if (cert.status !== 'succeeded') throw new Error('This payment has not completed, so the certificate cannot be used yet.');
   if (cert.disputed) throw new Error('This payment is disputed with the bank — do not redeem it until the dispute is resolved.');
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error('Enter an amount to redeem.');
-  if (amountCents > cert.balanceCents) throw new Error(`That's more than the remaining balance (${centsToDollars(cert.balanceCents)}).`);
+  const rid = /^[\w-]{8,64}$/.test(String(requestId)) ? String(requestId) : crypto.randomBytes(12).toString('hex');
+  const cleanNote = note ? String(note).replace(/[;\n\r]/g, ' ').slice(0, 60) : '';
 
-  const redeemed = cert.redeemedCents + amountCents;
-  const date = new Date().toISOString().slice(0, 10);
-  const entry = `${date} -${centsToDollars(amountCents)}${note ? ` ${String(note).replace(/[;\n\r]/g, ' ').slice(0, 60)}` : ''}`;
-  // Stripe metadata values max out at 500 characters: keep the newest entries.
-  let log = cert.log ? `${cert.log}; ${entry}` : entry;
-  while (log.length > 500 && log.includes('; ')) log = log.slice(log.indexOf('; ') + 2);
+  let duplicate = false;
+  const led = await updateSealed(ledgerFile(cert.paymentIntentId), (cur) => {
+    duplicate = false; // reset on every run: a lost race re-runs this function
+    const ledger = cur && Array.isArray(cur.entries)
+      ? cur
+      : { redeemedCents: cert.stripeRedeemedCents, startedFrom: cert.stripeRedeemedCents, entries: [] };
+    if (ledger.entries.some((e) => e.id === rid)) { duplicate = true; return undefined; }
+    const balance = Math.max(0, cert.amountCents - ledger.redeemedCents - cert.refundedCents);
+    if (amountCents > balance) {
+      throw Object.assign(new Error(`That's more than the remaining balance (${centsToDollars(balance)}).`), { userFacing: true });
+    }
+    return {
+      ...ledger,
+      redeemedCents: ledger.redeemedCents + amountCents,
+      entries: [...ledger.entries, { id: rid, cents: amountCents, note: cleanNote, at: new Date().toISOString() }],
+    };
+  }, { tries: 8 });
 
+  // The Dashboard copy: the total and the newest entries that fit.
+  let log = '';
+  for (let i = led.entries.length - 1; i >= 0; i -= 1) {
+    const e = led.entries[i];
+    const line = `${e.at.slice(0, 10)} -${centsToDollars(e.cents)}${e.note ? ` ${e.note}` : ''}`;
+    const next = log ? `${line}; ${log}` : line;
+    if (next.length > 500) break;
+    log = next;
+  }
   await stripe.paymentIntents.update(cert.paymentIntentId, {
-    metadata: { gift_redeemed: String(redeemed), gift_log: log.slice(-500) },
-  });
-  return { ...cert, redeemedCents: redeemed, balanceCents: cert.balanceCents - amountCents, log };
+    metadata: { gift_redeemed: String(led.redeemedCents), gift_log: log },
+  }).catch(() => { /* the ledger is the record; the Dashboard copy catches up next time */ });
+  const balanceCents = Math.max(0, cert.amountCents - led.redeemedCents - cert.refundedCents);
+  return { ...cert, redeemedCents: led.redeemedCents, balanceCents, log, history: led.entries, duplicate };
 }
+
+function ledgerFile(piId) { return `giftledger-${String(piId).replace(/[^\w-]/g, '').slice(0, 64)}`; }

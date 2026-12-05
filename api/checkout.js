@@ -19,6 +19,10 @@
 // refunded or disputed). The session id is long and unguessable, so the link
 // itself is the buyer's key. It's one route rather than a new one because
 // Vercel's Hobby plan caps the project at 12 serverless functions.
+import crypto from 'node:crypto';
+import { trustedOrigin } from './_origin.js';
+import { installTags, envName, ownership, isOurs } from './_install.js';
+import { updateSealed } from './_sealed.js';
 import Stripe from 'stripe';
 import { readManifest } from './_manifest.js';
 import { loadConfig, localPickup, siteInfo } from './_config.js';
@@ -29,7 +33,7 @@ const OWNER = SITE.owner;
 import { findPiece, isBuyable, formatPrice, SITE_URL } from './_pieces.js';
 import { getSetting } from './_settings.js';
 import {
-  SITE_TAG, TAX_CODE_PRINT, TAX_CODE_DOWNLOAD, offersFor, findMaster, validPieceId, cropParam, purchaseCopy,
+  TAX_CODE_PRINT, TAX_CODE_DOWNLOAD, offersFor, findMaster, validPieceId, cropParam, purchaseCopy,
 } from './_prints.js';
 
 // "$1,200" -> 120000 (cents). Returns null if it can't be parsed to a usable
@@ -111,10 +115,12 @@ export default async function handler(req, res) {
   // 'local' = pay online, pick it up in town (only when the site offers it).
   const local = body.how === 'local' && localPickup().enabled;
   try {
-    const url = await originalCheckoutUrl(new Stripe(secret), piece, originOf(req), local ? 'local' : 'ship');
+    const url = await originalCheckoutUrl(new Stripe(secret), piece, originOf(req), local ? 'local' : 'ship', buyerToken(req, res));
     res.status(200).json({ url });
   } catch (err) {
-    res.status(500).json({ error: 'Could not start checkout', detail: String((err && err.message) || err) });
+    if (err.busy) { res.status(409).json({ error: `Someone is checking out this piece right now. If they don’t finish, it’s free again within ${err.minutes} minute${err.minutes === 1 ? '' : 's'}.`, busy: true, minutes: err.minutes }); return; }
+    if (err.userFacing) { res.status(503).json({ error: err.message }); return; }
+    res.status(500).json({ error: 'Could not start checkout. Please try again.' });
   }
 }
 
@@ -163,59 +169,99 @@ function originalLineItem(piece) {
 //                    address, and the buyer lands on a "Paid" screen to show.
 //   how = 'local'  — bought on the website to collect in town later: no
 //                    shipping, a phone number for arranging the time.
-async function originalCheckoutUrl(stripe, piece, origin, how) {
+// Each browser gets a random token in a cookie, so a hold (below) can tell
+// "the same buyer, back again" from "someone else". It identifies nothing
+// about the person and is only ever stored as a hash.
+function buyerToken(req, res) {
+  const m = /(?:^|;\s*)cc_buyer=([A-Za-z0-9_-]{22,64})/.exec(String((req.headers && req.headers.cookie) || ''));
+  if (m) return m[1];
+  const t = crypto.randomBytes(24).toString('base64url');
+  const secure = envName() === 'development' && !process.env.VERCEL ? '' : '; Secure';
+  res.setHeader('Set-Cookie', `cc_buyer=${t}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${secure}`);
+  return t;
+}
+
+// One buyer at a time per original. The first buyer to start checkout HOLDS
+// the piece for the life of their Stripe checkout (30 minutes); asking again
+// from the same browser hands back their own checkout; anyone else is told
+// it's being checked out right now. The hold is one conditional write
+// (updateSealed), so two buyers can't both get one. (The old way handed the
+// SAME open checkout to whoever asked next, which shared one person's
+// checkout with a stranger.) The webhook's sale claim is still the final
+// word: a second payment by any route is refunded.
+class PieceBusy extends Error {
+  constructor(until) { super('busy'); this.busy = true; this.minutes = Math.max(1, Math.ceil((until - Date.now()) / 60000)); }
+}
+
+async function originalCheckoutUrl(stripe, piece, origin, how, token) {
   const lineItem = originalLineItem(piece);
   const pickup = how === 'pickup';
   const local = how === 'local';
   const kind = pickup ? 'pickup' : local ? 'local' : 'ship';
+  const priceKey = lineItem.price || String(lineItem.price_data.unit_amount);
+  const mine = crypto.createHash('sha256').update(`buyer:${token}`).digest('hex');
+  const now = Date.now();
+  const holdFile = `hold-${String(piece.id).replace(/[^\w-]/g, '').slice(0, 64)}`;
 
-  // One checkout per original at a time. A one-of-a-kind piece can only be
-  // sold once, so if a checkout for it is already open, hand back THAT
-  // session instead of a second one: a Checkout Session can only ever be
-  // paid once, so two people can't both pay for the same painting. (The
-  // webhook refunds a second payment anyway, as a backstop.) If the open
-  // one was made at an old price, it's expired and replaced. A pickup and a
-  // shipped checkout ask for different things, so each only reuses its own
-  // kind; sessions from before pickup existed count as shipped.
-  const open = await stripe.checkout.sessions.list({ status: 'open', limit: 100 });
-  const existing = open.data.find((s) => s.metadata && s.metadata.pieceId === piece.id
-    && s.metadata.kind !== 'print' && s.metadata.kind !== 'download' && s.url
-    && (s.metadata.fulfillment || 'ship') === kind);
-  if (existing) {
-    const samePrice = lineItem.price || existing.amount_subtotal === lineItem.price_data.unit_amount;
-    if (samePrice) return existing.url;
-    await stripe.checkout.sessions.expire(existing.id).catch(() => {});
+  let decision = null;
+  await updateSealed(holdFile, (cur) => {
+    if (cur && cur.until > now && cur.buyer !== mine) { decision = { busy: cur.until }; return undefined; }
+    if (cur && cur.buyer === mine && cur.until > now + 60 * 1000 && cur.kind === kind && cur.price === priceKey && cur.url) {
+      decision = { reuse: cur.url };
+      return undefined;
+    }
+    decision = { create: true, previous: cur && cur.buyer === mine ? cur.sessionId : '' };
+    return { buyer: mine, kind, price: priceKey, until: now + 31 * 60 * 1000, sessionId: '', url: '', at: now };
+  }, { tries: 8 });
+  if (decision.busy) throw new PieceBusy(decision.busy);
+  if (decision.reuse) return decision.reuse;
+  // Their own earlier checkout (another kind, or an old price): close it.
+  if (decision.previous) await stripe.checkout.sessions.expire(decision.previous).catch(() => {});
+
+  const tags = await installTags();
+  const metadata = {
+    ...tags,
+    pieceId: piece.id,
+    kind: 'original',
+    listing: String(Number(piece.listing) || 0),
+    ...(piece.title ? { piece: String(piece.title).slice(0, 200) } : {}),
+    ...(pickup ? { fulfillment: 'pickup' } : local ? { fulfillment: 'local' } : {}),
+  };
+  let session;
+  try {
+    session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [lineItem],
+      ...(pickup || local
+        // Collected by hand: no shipping address. Stripe Tax then taxes by the
+        // billing address, so it is always collected. A later pickup also
+        // needs a phone number to arrange the time.
+        ? { billing_address_collection: 'required', ...(local ? { phone_number_collection: { enabled: true } } : {}) }
+        // Physical, one-of-a-kind art — collect a shipping address. US only
+        // (owner's call, 2026-11-23): no customs forms or surprise duty bills.
+        : { shipping_address_collection: { allowed_countries: ['US'] } }),
+      // Sales tax by the buyer's address (Stripe Tax). A piece sold through a
+      // preset Stripe Price takes its tax settings from that Price in the
+      // Stripe dashboard, so tax is only switched on here for the typed-price path.
+      ...(lineItem.price_data ? { automatic_tax: { enabled: true } } : {}),
+      // Stripe's minimum. A buyer who wanders off frees the piece in 30
+      // minutes instead of holding it for the default 24 hours.
+      expires_at: Math.floor(now / 1000) + 30 * 60,
+      success_url: pickup ? `${origin}/api/checkout?paid={CHECKOUT_SESSION_ID}` : local ? `${origin}/?purchase=pickup` : `${origin}/?purchase=success`,
+      cancel_url: pickup ? `${origin}/buy/${encodeURIComponent(piece.slug || piece.id)}` : `${origin}/?purchase=cancel`,
+      // Stamp the piece (and this installation) so the webhook can flip
+      // exactly this piece to "sold", and only on this site.
+      metadata,
+      payment_intent_data: { metadata },
+    }, { idempotencyKey: `original-${piece.id}-${mine.slice(0, 16)}-${now}` });
+  } catch (err) {
+    // Free the hold so this buyer (or the next) can try again at once.
+    await updateSealed(holdFile, (cur) => (cur && cur.buyer === mine && !cur.sessionId ? { ...cur, until: 0 } : undefined)).catch(() => {});
+    throw err;
   }
-
-  const session = await stripe.checkout.sessions.create({
-    mode: 'payment',
-    line_items: [lineItem],
-    ...(pickup || local
-      // Collected by hand: no shipping address. Stripe Tax then taxes by the
-      // billing address, so it is always collected. A later pickup also
-      // needs a phone number to arrange the time.
-      ? { billing_address_collection: 'required', ...(local ? { phone_number_collection: { enabled: true } } : {}) }
-      // Physical, one-of-a-kind art — collect a shipping address. US only
-      // (owner's call, 2026-11-23): no customs forms or surprise duty bills.
-      : { shipping_address_collection: { allowed_countries: ['US'] } }),
-    // Sales tax by the buyer's address (Stripe Tax, registered in ND).
-    // A piece sold through a preset Stripe Price takes its tax settings
-    // from that Price in the Stripe dashboard, so tax is only switched on
-    // here for the typed-price path, which every piece currently uses.
-    ...(lineItem.price_data ? { automatic_tax: { enabled: true } } : {}),
-    // Stripe's minimum. A buyer who wanders off frees the piece in 30
-    // minutes instead of holding it for the default 24 hours.
-    expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
-    success_url: pickup ? `${origin}/api/checkout?paid={CHECKOUT_SESSION_ID}` : local ? `${origin}/?purchase=pickup` : `${origin}/?purchase=success`,
-    cancel_url: pickup ? `${origin}/buy/${encodeURIComponent(piece.slug || piece.id)}` : `${origin}/?purchase=cancel`,
-    // Stamp the piece so the webhook can flip exactly this piece to "sold".
-    metadata: {
-      pieceId: piece.id,
-      kind: 'original',
-      ...(piece.title ? { piece: piece.title } : {}),
-      ...(pickup ? { fulfillment: 'pickup' } : local ? { fulfillment: 'local' } : {}),
-    },
-  });
+  await updateSealed(holdFile, (cur) => (cur && cur.buyer === mine
+    ? { ...cur, sessionId: session.id, url: session.url, until: (session.expires_at ? session.expires_at * 1000 : now + 30 * 60 * 1000) }
+    : undefined), { tries: 8 });
   return session.url;
 }
 
@@ -271,12 +317,16 @@ async function tagBuy(req, res) {
 
   if (how) {
     try {
-      const url = await originalCheckoutUrl(new Stripe(secret), piece, SITE_URL, how);
+      const url = await originalCheckoutUrl(new Stripe(secret), piece, trustedOrigin(req), how, buyerToken(req, res));
       res.statusCode = 303;
       res.setHeader('Location', url);
       res.setHeader('Cache-Control', 'private, no-store');
       res.end();
-    } catch {
+    } catch (err) {
+      if (err.busy) {
+        shell(res, 409, title, `<h1>${esc(title)}</h1><p class="meta">Someone is paying for this piece right now.</p><p>If they don’t finish, it’s free again within ${err.minutes} minute${err.minutes === 1 ? '' : 's'}. <a style="color:#c8a869" href="${pageUrl}">Check again</a>, or ask ${esc(OWNER)}.</p>`);
+        return;
+      }
       shell(res, 500, title, `<h1>Checkout didn’t start</h1><p>Please <a style="color:#c8a869" href="${pageUrl}">try again</a>, or ask ${esc(OWNER)}.</p>`);
     }
     return;
@@ -329,10 +379,8 @@ async function paidScreen(req, res) {
   }
 }
 
-function originOf(req) {
-  const proto = (req.headers['x-forwarded-proto'] || 'https').toString().split(',')[0];
-  return req.headers.origin || `${proto}://${req.headers.host}`;
-}
+// Never from request headers: see api/_origin.js.
+const originOf = (req) => trustedOrigin(req);
 
 // Checkout for a print or a digital download of a painting. Price, shipping
 // and the Printful product all come from js/config.js and the saved
@@ -357,7 +405,7 @@ async function startReproductionCheckout(stripe, req, res, body, pieceId) {
 
   const title = (piece && piece.title) || 'Painting';
   const imageUrl = piece && typeof piece.url === 'string' && /^https?:\/\//i.test(piece.url) ? piece.url : null;
-  const metadata = { site: SITE_TAG, kind: body.kind, pieceId, piece: title.slice(0, 200) };
+  const metadata = { ...(await installTags()), kind: body.kind, pieceId, piece: title.slice(0, 200) };
   const origin = originOf(req);
 
   let params;
@@ -464,7 +512,7 @@ async function deliverDownload(req, res) {
     const stripe = new Stripe(secret);
     const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge'] });
     const md = session.metadata || {};
-    if (md.site !== SITE_TAG || md.kind !== 'download') {
+    if (md.kind !== 'download' || !isOurs(await ownership(md))) {
       page(res, 404, 'Download link not found', 'Check the link from your purchase page, or email the studio and we’ll send it again.');
       return;
     }

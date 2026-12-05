@@ -14,18 +14,18 @@
 //
 // Needs STRIPE_SECRET_KEY (same as the art store). Optional GIFT_CODE_SECRET
 // keys the code generator; without it the Stripe key is used.
+import { trustedOrigin } from './_origin.js';
+import { installTags } from './_install.js';
 import Stripe from 'stripe';
 import { isOwner } from './_auth.js';
 import { loadConfig, siteInfo } from './_config.js';
-import { SITE_TAG, giftSettings, stampGift, findByCode, redeem, normalizeCode } from './_gift.js';
+import { giftSettings, stampGift, findByCode, redeem, normalizeCode } from './_gift.js';
 import { getSetting } from './_settings.js';
 
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
 
-function originOf(req) {
-  const proto = (req.headers['x-forwarded-proto'] || 'https').toString().split(',')[0];
-  return req.headers.origin || `${proto}://${req.headers.host}`;
-}
+// Never from request headers: see api/_origin.js.
+const originOf = (req) => trustedOrigin(req);
 
 async function startCheckout(stripe, req, res, body) {
   // Honeypot: real people never fill the hidden "company" field.
@@ -49,7 +49,7 @@ async function startCheckout(stripe, req, res, body) {
   const amountLabel = `$${(cents / 100).toLocaleString('en-US')}`;
   // Stripe treats an empty metadata value as "unset", so leave blanks out.
   const metadata = Object.fromEntries(Object.entries({
-    kind: 'gift', site: SITE_TAG, to, from, message, amount_cents: String(cents),
+    ...(await installTags()), kind: 'gift', to, from, message, amount_cents: String(cents),
   }).filter(([, v]) => v));
   const origin = originOf(req);
 
@@ -130,7 +130,7 @@ export default async function handler(req, res) {
       }
       const amount = Math.round(Number(String(body.amount ?? '').replace(/[^0-9.]/g, '')) * 100);
       try {
-        const updated = await redeem(stripe, code, amount, clean(body.note, 60));
+        const updated = await redeem(stripe, code, amount, clean(body.note, 60), clean(body.requestId, 64));
         res.status(200).json(updated);
       } catch (err) {
         res.status(400).json({ error: String((err && err.message) || err) });

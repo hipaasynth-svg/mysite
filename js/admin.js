@@ -913,6 +913,7 @@
       return data;
     }
 
+    let pendingRedeem = null;
     function show(cert, notice, problem) {
       const warn = [];
       if (cert.status !== 'succeeded') warn.push('Payment has not completed yet.');
@@ -952,9 +953,16 @@
           const amount = document.getElementById('gift-redeem-amount').value;
           const note = document.getElementById('gift-redeem-note').value;
           if (!window.confirm(`Record $${amount} as used from ${cert.code}?`)) return;
+          // One id per redemption: pressing again after an error (a dropped
+          // connection) re-sends the SAME id, so the server records it once.
+          const key = `${cert.code}|${amount}|${note}`;
+          if (!pendingRedeem || pendingRedeem.key !== key) {
+            pendingRedeem = { key, id: (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : `r${Date.now()}${Math.random().toString(36).slice(2)}` };
+          }
           try {
-            const updated = await call({ action: 'redeem', code: cert.code, amount, note });
-            show(updated, `Recorded. ${usd(updated.balanceCents)} remains.`);
+            const updated = await call({ action: 'redeem', code: cert.code, amount, note, requestId: pendingRedeem.id });
+            pendingRedeem = null;
+            show(updated, updated.duplicate ? `Already recorded. ${usd(updated.balanceCents)} remains.` : `Recorded. ${usd(updated.balanceCents)} remains.`);
           } catch (err) {
             show(cert, '', err.message);
           }

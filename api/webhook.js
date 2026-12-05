@@ -19,9 +19,12 @@
 //     a Payment Link piece too if you want it auto-marked sold.
 import Stripe from 'stripe';
 import { readManifestExact, updateManifest } from './_manifest.js';
+import { ownership, isOurs } from './_install.js';
+import { canonicalOrigin } from './_origin.js';
+import { claimSale, updateSaleClaim, releaseSale, beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { stampGift } from './_gift.js';
 import { loadConfig, siteInfo } from './_config.js';
-import { SITE_TAG, fulfillPrint, notifyStudio, removePurchaseCopy } from './_prints.js';
+import { fulfillPrint, notifyStudio, removePurchaseCopy } from './_prints.js';
 import { getSetting } from './_settings.js';
 
 // Stripe signature verification needs the exact raw bytes. This route used to
@@ -55,85 +58,129 @@ async function readRawBody(req) {
   return Buffer.concat(chunks);
 }
 
-// A paid original (one-of-a-kind painting or sculpture):
-//   • mark it Sold on the site,
-//   • email the studio once, with the ship-to address, so it gets packed, and
-//   • if it was ALREADY sold (two buyers, or sold in person at the window
-//     after someone opened a checkout), refund this second payment in full
-//     and tell the studio, rather than charging someone for art that's gone.
-// Stripe is the ledger, as for prints: the PaymentIntent's metadata records
-// original_sale = "won" (this payment bought the piece) or
-// "refunded_duplicate", so a retried webhook does the same thing again.
-// "won" is stamped BEFORE the manifest is written: if the write then fails
-// and Stripe retries, the retry sees "won" and finishes the job instead of
-// mistaking the rightful buyer for a duplicate and refunding them.
-async function markPieceSold(stripe, session) {
-  const pieceId = session.metadata && session.metadata.pieceId;
+// A paid original (one-of-a-kind painting or sculpture).
+//
+// Exactly one payment can win an original. The winner is decided by a
+// durable claim (api/_claims.js: one conditional write in the encrypted
+// store), not by reading the listing and then writing it: two webhooks
+// arriving together used to both read "available", both stamp themselves the
+// winner and both keep the money. Now:
+//   • the payment that claims the piece first wins; every other payment for
+//     that listing round is refunded in full, once (a stable idempotency key),
+//     and the studio is told;
+//   • the winner's own retries read back the same claim, so a retry can never
+//     refund the rightful buyer, and a crash between steps is finished by the
+//     next delivery (or by the reconciliation in sweepSales);
+//   • a piece the owner marked Sold by hand (sold in person) holds a manual
+//     claim (api/save.js), so an online payment for it is refunded;
+//   • a delayed payment (bank debit clearing) claims and RESERVES the piece
+//     when the checkout completes, and releases it if the payment fails.
+// A "round" is the piece's listing round (piece.listing, bumped when the
+// owner relists a sold piece), so relisting starts a fresh claim.
+async function sessionPi(stripe, session) {
+  const piId = typeof session.payment_intent === 'string'
+    ? session.payment_intent
+    : session.payment_intent && session.payment_intent.id;
+  return piId ? stripe.paymentIntents.retrieve(piId) : null;
+}
 
-  // Collect the Price IDs actually purchased so we can match Payment Link
-  // sales (which carry no metadata from us) as well.
+async function findOriginal(stripe, session) {
+  const md = session.metadata || {};
+  const owner = await ownership(md);
+  if (!isOurs(owner) && owner !== 'untagged') return { ignored: 'not a payment from this site' };
+  // Collect the Price IDs actually purchased so Payment Link sales (which
+  // carry no metadata from us) can be matched to a piece's stripePriceId.
   let priceIds = [];
   try {
     const items = await stripe.checkout.sessions.listLineItems(session.id, { limit: 20 });
     priceIds = items.data.map((li) => li.price && li.price.id).filter(Boolean);
-  } catch {
-    // If line items can't be fetched we can still match on metadata below.
-  }
-
+  } catch { /* match on metadata below */ }
   // The exact copy, never the empty fallback: a failed read must make Stripe
   // retry, not quietly skip marking a sale.
   const manifest = await readManifestExact();
   if (!manifest) throw new Error('Could not read the manifest to record an original sale; Stripe will retry.');
+  const pieceId = md.pieceId;
+  // An untagged payment is only ours if it names a piece HERE: by id (an
+  // original bought before tagging) or by this site's own Stripe Price ID.
   const isMatch = (p) => p && ((pieceId && p.id === pieceId) || (p.stripePriceId && priceIds.includes(p.stripePriceId)));
   const piece = [...(manifest.paintings || []), ...(manifest.sculptures || [])].find(isMatch);
   if (!piece) return { matched: false };
+  const round = Number.isInteger(Number(md.listing)) && md.listing !== undefined ? Number(md.listing) : (Number(piece.listing) || 0);
+  return { piece, isMatch, round };
+}
 
-  const piId = typeof session.payment_intent === 'string'
-    ? session.payment_intent
-    : session.payment_intent && session.payment_intent.id;
-  const pi = piId ? await stripe.paymentIntents.retrieve(piId) : null;
+async function refundDuplicate(stripe, session, piece, pi, why) {
+  const title = piece.title || piece.id || 'Original';
+  if (!pi) {
+    await notifyOnce(`dup-${session.id}`, `Check this payment: "${title}" was already sold`, saleFields(session, piece, {
+      problem: 'A payment came in for a piece that was already sold. It was NOT refunded automatically (no payment id). Refund it in Stripe if it is a second sale.',
+    }));
+    return { duplicate: true, refunded: false };
+  }
+  // A stable key: however often this runs, Stripe makes one refund.
+  await stripe.refunds.create({ payment_intent: pi.id }, { idempotencyKey: `original-duplicate-${pi.id}` });
+  await stripe.paymentIntents.update(pi.id, { metadata: { original_sale: 'refunded_duplicate' } });
+  await notifyOnce(`dup-${pi.id}`, `Refunded: "${title}" was already sold`, saleFields(session, piece, {
+    what_happened: `${why} This payment was refunded in full automatically; Stripe emails the buyer a refund receipt.`,
+    what_to_do: 'Consider emailing them: a similar painting or a commission could still be a sale.',
+  }));
+  return { duplicate: true, refunded: true };
+}
+
+// One email per key, however many deliveries or instances race to send it.
+async function notifyOnce(key, subject, fields) {
+  if (!(await beginOnce(`mail-${key}`))) return false;
+  let sent = false;
+  try { sent = await notifyStudio(subject, fields); } finally {
+    if (sent) await finishOnce(`mail-${key}`); else await abandonOnce(`mail-${key}`);
+  }
+  return sent;
+}
+
+const setStatus = (isMatch, from, to) => async (m) => {
+  const target = [...(m.paintings || []), ...(m.sculptures || [])].find(isMatch);
+  if (!target || !from.includes(target.status || 'available')) return null;
+  const mark = (list) => (list || []).map((p) => (p === target ? { ...p, status: to } : p));
+  return { ...m, paintings: mark(m.paintings), sculptures: mark(m.sculptures) };
+};
+
+export async function markPieceSold(stripe, session, { pending = false } = {}) {
+  const found = await findOriginal(stripe, session);
+  if (!found.piece) return found;
+  const { piece, isMatch, round } = found;
+  const pi = await sessionPi(stripe, session);
   const sale = (pi && pi.metadata && pi.metadata.original_sale) || '';
-  const title = piece.title || pieceId || 'Original';
-
   if (sale === 'refunded_duplicate') return { duplicate: true, already: true };
 
-  if (piece.status === 'sold' && sale !== 'won') {
-    if (!pi) {
-      await notifyStudio(`Check this payment: "${title}" was already sold`, saleFields(session, piece, {
-        problem: 'A Payment Link payment came in for a piece already marked Sold. It was NOT refunded automatically (no payment id). Refund it in Stripe if it is a second sale.',
-      }));
-      return { duplicate: true, refunded: false };
-    }
-    await stripe.refunds.create({ payment_intent: pi.id }, { idempotencyKey: `original-duplicate-${pi.id}` });
-    await stripe.paymentIntents.update(pi.id, { metadata: { original_sale: 'refunded_duplicate' } });
-    await notifyStudio(`Refunded: "${title}" was already sold`, saleFields(session, piece, {
-      what_happened: 'This buyer paid after the piece was already sold, so their payment was refunded in full automatically. Stripe emails them a refund receipt.',
-      what_to_do: 'Consider emailing them: a similar painting or a commission could still be a sale.',
-    }));
-    return { duplicate: true, refunded: true };
+  const payer = pi ? pi.id : `session:${session.id}`;
+  const { won, claim } = await claimSale(piece.id, round, { pi: payer, session: session.id, pending });
+  if (!won) {
+    const why = claim && claim.manual
+      ? 'The piece had already been marked Sold (sold in person).'
+      : 'Another buyer\'s payment for the piece came in first.';
+    return refundDuplicate(stripe, session, piece, pi, why);
   }
 
+  if (pending) {
+    // Hold it while the payment clears; nobody else can buy it meanwhile.
+    await updateManifest(setStatus(isMatch, ['available'], 'reserved'));
+    return { reserved: true };
+  }
+  if (claim.pending) await updateSaleClaim(piece.id, round, payer, { pending: false });
   if (pi && sale !== 'won') await stripe.paymentIntents.update(pi.id, { metadata: { original_sale: 'won' } });
+  // Re-read and retry if the admin saved at the same moment: a sale must
+  // never be lost to a concurrent write.
+  await updateManifest(setStatus(isMatch, ['available', 'reserved'], 'sold'));
 
-  if (piece.status !== 'sold') {
-    // Re-read and retry if the admin saved at the same moment: a sale must
-    // never be lost to a concurrent write.
-    await updateManifest((m) => {
-      const target = [...(m.paintings || []), ...(m.sculptures || [])].find(isMatch);
-      if (!target || target.status === 'sold') return null;
-      const markSold = (list) => (list || []).map((p) => (p === target ? { ...p, status: 'sold' } : p));
-      return { ...m, paintings: markSold(m.paintings), sculptures: markSold(m.sculptures) };
-    });
-  }
-
-  // One email per sale, not one per Stripe retry.
+  // One email per sale, not one per Stripe retry or racing instance.
   if (!(pi && pi.metadata && pi.metadata.original_notified === '1')) {
+    const title = piece.title || piece.id || 'Original';
     const how = (session.metadata && session.metadata.fulfillment) || 'ship';
     const pickup = how === 'pickup';
     const local = how === 'local';
     const subject = pickup ? `Sold at the display: "${title}" (taking it home)`
       : local ? `Sold for local pickup: "${title}" (contact the buyer)` : `Original sold: "${title}"`;
-    const sent = await notifyStudio(subject, saleFields(session, piece, pickup ? {
+    const sent = await notifyOnce(`sold-${payer}`, subject, saleFields(session, piece, pickup ? {
       ship_to: 'NONE: bought from the price tag to carry home in person',
       what_to_do: 'The buyer paid from the price tag and is taking it with them. Their phone shows a green PAID screen with this piece\'s name; check it, then hand the piece over. It is marked Sold on the site already.',
     } : local ? {
@@ -145,6 +192,67 @@ async function markPieceSold(stripe, session) {
     if (sent && pi) await stripe.paymentIntents.update(pi.id, { metadata: { original_notified: '1' } });
   }
   return { sold: true };
+}
+
+// A delayed payment that failed: give the piece back, if this payment held it.
+export async function releaseFailedPayment(stripe, session) {
+  const found = await findOriginal(stripe, session);
+  if (!found.piece) return found;
+  const pi = await sessionPi(stripe, session);
+  const payer = pi ? pi.id : `session:${session.id}`;
+  const released = await releaseSale(found.piece.id, found.round, payer);
+  if (released) await updateManifest(setStatus(found.isMatch, ['reserved'], 'available'));
+  return { released };
+}
+
+// Reconciliation, run by the daily job (api/studio.js): every checkout this
+// site completed in the last few days is walked through the same steps the
+// webhook takes, so an order whose webhook never arrived, or stopped partway
+// (marked won but not Sold, a print paid but never placed, a gift never
+// stamped), is finished. Every step is idempotent, so a payment that was
+// fully handled is only read, never charged, refunded or emailed again.
+export async function sweepSales(stripe, { days = 3, maxPages = 10 } = {}) {
+  const out = { checked: 0, finished: 0, errors: 0 };
+  const since = Math.floor(Date.now() / 1000) - days * 86400;
+  let after;
+  for (let page = 0; page < maxPages; page += 1) {
+    const list = await stripe.checkout.sessions.list({
+      created: { gte: since }, status: 'complete', limit: 100, expand: ['data.payment_intent'],
+      ...(after ? { starting_after: after } : {}),
+    });
+    for (const session of list.data || []) {
+      out.checked += 1;
+      const md = session.metadata || {};
+      const owner = await ownership(md);
+      if (owner === 'foreign') continue;
+      const pi = session.payment_intent && typeof session.payment_intent === 'object' ? session.payment_intent : null;
+      const pm = (pi && pi.metadata) || {};
+      try {
+        if (md.kind === 'print') {
+          if (!isOurs(owner) || session.payment_status !== 'paid' || pm.printful_order_id) continue;
+          await fulfillPrint(stripe, session.id, loadConfig());
+        } else if (md.kind === 'gift') {
+          if (!isOurs(owner) || pm.gift_code) continue;
+          await stampGift(stripe, session.id);
+        } else if (md.kind === 'download') {
+          continue;
+        } else {
+          if (pm.original_sale === 'refunded_duplicate') continue;
+          if (pm.original_sale === 'won' && pm.original_notified === '1') continue;
+          if (session.payment_status === 'paid') await markPieceSold(stripe, { ...session, payment_intent: pi ? pi.id : session.payment_intent });
+          else if (session.payment_status === 'unpaid') await markPieceSold(stripe, { ...session, payment_intent: pi ? pi.id : session.payment_intent }, { pending: true });
+          else continue;
+        }
+        out.finished += 1;
+      } catch (err) {
+        out.errors += 1;
+        console.error('sweep:', session.id, (err && err.message) || err);
+      }
+    }
+    if (!list.has_more || !list.data || !list.data.length) break;
+    after = list.data[list.data.length - 1].id;
+  }
+  return out;
 }
 
 // What the studio needs to fulfil (or refund) an original sale.
@@ -176,13 +284,12 @@ async function notifyDownloadSale(stripe, session, req) {
   if (!piId) return;
   const pi = await stripe.paymentIntents.retrieve(piId);
   if (pi.metadata && pi.metadata.download_notified === '1') return;
-  const host = req.headers['x-forwarded-host'] || req.headers.host || siteInfo().domain;
   const md = session.metadata || {};
   const sent = await notifyStudio(`Download sold — ${md.piece || md.pieceId}`, {
     piece: md.piece || md.pieceId,
     amount: `$${(session.amount_total / 100).toFixed(2)} (incl. tax)`,
     buyer_email: (session.customer_details && session.customer_details.email) || '',
-    download_link: `https://${host}/api/checkout?download=${session.id}`,
+    download_link: `${canonicalOrigin() || `https://${siteInfo().domain}`}/api/checkout?download=${session.id}`,
     note: 'The buyer saw this link on the purchase page. If they lose it, email them this link.',
   });
   if (sent) await stripe.paymentIntents.update(piId, { metadata: { download_notified: '1' } });
@@ -237,44 +344,58 @@ export async function handler(req, res) {
         const { data } = await stripe.checkout.sessions.list({ payment_intent: pi, limit: 1 });
         const s = data && data[0];
         const md = (s && s.metadata) || {};
-        if (s && md.site === SITE_TAG && md.kind === 'download') removed = await removePurchaseCopy(s.id);
+        if (s && md.kind === 'download' && isOurs(await ownership(md))) removed = await removePurchaseCopy(s.id);
       }
       res.status(200).json({ received: true, downloadCopiesRemoved: removed });
       return;
     }
-    if (event.type === 'checkout.session.completed'
-      || event.type === 'checkout.session.async_payment_succeeded') {
+    const checkoutEvents = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed'];
+    if (checkoutEvents.includes(event.type)) {
       const session = event.data.object;
-      // The Stripe account may also take payments for another site, whose sessions
-      // are tagged metadata.orderType. Those are never paintings here, so
-      // acknowledge them without touching the manifest — reading it for an
-      // order that can't match only risks a failed delivery for no reason.
-      if (session.metadata && session.metadata.orderType) {
+      const md = session.metadata || {};
+      // Only this installation's payments (api/_install.js). A Stripe account
+      // shared with another site, or a preview deployment's test checkouts,
+      // never touch these listings, gifts, prints or records.
+      const owner = await ownership(md);
+      if (owner === 'foreign') {
+        res.status(200).json({ received: true, ignored: 'not a checkout from this site' });
+        return;
+      }
+      // Gifts, prints and downloads are always tagged; an untagged one isn't ours.
+      const tagged = ['gift', 'print', 'download'].includes(md.kind);
+      if (tagged && !isOurs(owner)) {
         res.status(200).json({ received: true, ignored: 'not a checkout from this site' });
         return;
       }
       // Gift certificates aren't inventory: stamp the redemption code on the
       // payment and email the studio (idempotent — the /gift success page
       // may already have done it), and leave the manifest alone.
-      if (session.metadata && session.metadata.kind === 'gift') {
-        await stampGift(stripe, session.id);
+      if (md.kind === 'gift') {
+        if (event.type !== 'checkout.session.async_payment_failed') await stampGift(stripe, session.id);
         res.status(200).json({ received: true, gift: true });
         return;
       }
+      const failed = event.type === 'checkout.session.async_payment_failed';
       // For the sync case require a paid status; the async event only fires on success.
       const paid = event.type === 'checkout.session.async_payment_succeeded'
-        || session.payment_status === 'paid';
+        || (event.type === 'checkout.session.completed' && session.payment_status === 'paid');
       // Prints and downloads are reproductions: they carry the painting's
       // pieceId, so they MUST be handled here and never reach markPieceSold,
       // which would mark the original sold.
-      const md = session.metadata || {};
-      if (md.site === SITE_TAG && (md.kind === 'print' || md.kind === 'download')) {
+      if (md.kind === 'print' || md.kind === 'download') {
         if (paid && md.kind === 'print') await fulfillPrint(stripe, session.id, loadConfig());
         if (paid && md.kind === 'download') await notifyDownloadSale(stripe, session, req);
         res.status(200).json({ received: true, kind: md.kind });
         return;
       }
-      if (paid) await markPieceSold(stripe, session);
+      let result;
+      if (failed) result = await releaseFailedPayment(stripe, session);
+      else if (paid) result = await markPieceSold(stripe, session);
+      // A delayed payment (bank debit) completes the checkout unpaid: reserve
+      // the piece now so nobody else buys it while the payment clears.
+      else if (event.type === 'checkout.session.completed' && session.payment_status === 'unpaid') result = await markPieceSold(stripe, session, { pending: true });
+      res.status(200).json({ received: true, ...(result || {}) });
+      return;
     }
   } catch (err) {
     // Return 500 so Stripe retries a transient manifest-write failure.
