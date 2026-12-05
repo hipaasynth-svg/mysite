@@ -227,3 +227,16 @@ test('codes match the RFC 6238 test vectors, and one step of clock drift is allo
   for (const d of [-1, 0, 1]) assert.ok(matchWindow(secret, codeFor(secret, w + d), { now }) !== null, `drift ${d}`);
   for (const d of [-2, 2]) assert.ok(!matchWindow(secret, codeFor(secret, w + d), { now }), `drift ${d} refused`);
 });
+
+test('a session made in the same millisecond as “sign out everywhere” is ended too', async () => {
+  const { token } = await enrol();
+  const realNow = Date.now;
+  const frozen = realNow();
+  Date.now = () => frozen; // deterministic: sign-in and sign-out in one millisecond
+  try {
+    const same = issueSession('owner', 60000).token;
+    const out = await call(verify, { body: { action: 'signout-everywhere' }, headers: withSession(token) });
+    assert.equal(out.code, 200);
+    assert.equal((await ownerOnly(same)).code, 401);
+  } finally { Date.now = realNow; }
+});

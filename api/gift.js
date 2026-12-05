@@ -14,6 +14,7 @@
 //
 // Needs STRIPE_SECRET_KEY (same as the art store). Optional GIFT_CODE_SECRET
 // keys the code generator; without it the Stripe key is used.
+import { refuseLarge, LIMITS } from './_limits.js';
 import { trustedOrigin } from './_origin.js';
 import { installTags } from './_install.js';
 import Stripe from 'stripe';
@@ -81,6 +82,7 @@ async function startCheckout(stripe, req, res, body) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, LIMITS.small)) return;
   const secret = await getSetting('STRIPE_SECRET_KEY');
   if (!secret) {
     res.status(501).json({ error: 'Gift certificates are not set up yet (missing STRIPE_SECRET_KEY).' });

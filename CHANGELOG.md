@@ -5,6 +5,20 @@ Every change that affects an installation is listed here. The version is in
 
 ## Unreleased (commercial-readiness hardening)
 
+### Independent review fixes (2026-12-05)
+- Two devices editing records at once: merged field by field; a money figure
+  both changed keeps both values until you pick one (top of the admin). An
+  edit is never dropped because another device deleted the record.
+- Storage reads must prove their version, and storage errors are never read
+  as "nothing saved".
+- Payments: old Sold pieces, relisted pieces, failed bank payments, duplicates
+  still clearing and untagged payments from other sites are all handled
+  safely; one-time jobs are fenced; gift certificates refunded mid-use alert
+  you.
+- Sign-in: wrong tries are counted across all servers; a storage problem
+  doesn't switch protection off (you get an email); with two-step on, the
+  site never says whether the password or the code was wrong.
+
 ### Storage integrity (PR 1)
 - Listings: the first save to an empty store only creates the file, so two
   first saves can't overwrite each other; a read for a save is checked to be
@@ -56,3 +70,34 @@ Every change that affects an installation is listed here. The version is in
 - Daily job: CRON_SECRET is required (the user-agent fallback is gone); it
   now also runs a reconciliation sweep of the last 3 days of checkouts; the
   morning email is claimed atomically.
+
+### Security hardening (PR 3)
+- Sign-in says whether the password or the two-step code failed; an empty
+  code box isn't counted as a wrong try; the password comparison ignores a
+  stray space or line break pasted into Vercel.
+- Wrong sign-in tries are counted in memory; only the start of a pause is
+  written to storage (throttled), so a bot can't run up storage operations.
+  Fake admin headers on the public gallery aren't counted.
+- A deliberate site-wide pause no longer locks the owner out: an address the
+  owner fully signed in from in the last 30 days isn't held by it (it still
+  needs the password and code, and its own per-address limit still applies).
+- The client address prefers x-vercel-forwarded-for (set by Vercel).
+- Request-size limits per route (16 KB sign-in/forms/checkout/gifts, 2 MB
+  listings, 4 MB records), answered 413 before any work.
+- Data key: a critical alert and the setup checklist insist on a 32+
+  character STUDIO_DATA_KEY; STUDIO_DATA_KEY_PREVIOUS and
+  ADMIN_PASSWORD_PREVIOUS move records to the current key the first time
+  each is read; derived keys are cached. docs/KEYS.md explains backup,
+  recovery and rotation.
+- Content-Security-Policy enforced: scripts only from the site's own files
+  (the last inline scripts moved to js/piece.js, js/img-fallback.js,
+  js/blueprint-start.js), no plugins, no base-tag tricks, no framing by
+  other sites; forms post only to the site and Stripe.
+- Fixed: a piece title containing `</script>` could run script on the
+  public piece page.
+- Fixed: a session made in the same millisecond as "sign out everywhere"
+  survived it.
+- The Zoho region setting accepts only Zoho's regions (it's part of the
+  address the Zoho secrets are sent to).
+- The AI assistant's record block can't be closed early by text inside a
+  record.

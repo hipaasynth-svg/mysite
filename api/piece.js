@@ -159,11 +159,13 @@ export function renderPiece(piece) {
   <link rel="stylesheet" href="/css/styles.css" />
   <link rel="stylesheet" href="/css/piece.css" />
 
-  <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
+  <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
 
   <!-- Vercel Web Analytics (cookieless page views); active once enabled for
        the project in the Vercel dashboard, harmless 404 until then. -->
   <script defer src="/_vercel/insights/script.js"></script>
+  <!-- If a resized photo ever fails, show the original (data-full). -->
+  <script src="/js/img-fallback.js"></script>
 </head>
 <body class="piece-page">
   <div class="pd-bg" aria-hidden="true"></div>
@@ -176,7 +178,7 @@ export function renderPiece(piece) {
   <main class="pd-main">
     <article class="pd-card">
       <div class="pd-media">
-        <img src="${escapeHtml(sizedImg(img, 1080))}"${BLOB_IMG.test(img) ? ` srcset="${[640, 1080, 1920].map((w) => `${escapeHtml(sizedImg(img, w))} ${w}w`).join(', ')}" sizes="(min-width: 900px) 55vw, 100vw"` : ''} alt="${escapeHtml(imgAlt)}" fetchpriority="high" onerror="if(this.src!==${escapeHtml(JSON.stringify(img))}){this.removeAttribute('srcset');this.src=${escapeHtml(JSON.stringify(img))}}" />
+        <img src="${escapeHtml(sizedImg(img, 1080))}"${BLOB_IMG.test(img) ? ` srcset="${[640, 1080, 1920].map((w) => `${escapeHtml(sizedImg(img, w))} ${w}w`).join(', ')}" sizes="(min-width: 900px) 55vw, 100vw"` : ''} alt="${escapeHtml(imgAlt)}" fetchpriority="high" data-full="${escapeHtml(img)}" />
         ${buyable ? '' : `<span class="pd-ribbon">${status === 'sold' ? 'Sold' : 'Reserved'}</span>`}
       </div>
       <div class="pd-info">
@@ -198,7 +200,7 @@ export function renderPiece(piece) {
     <a href="tel:${escapeHtml(SITE.phone)}">${escapeHtml(SITE.phoneDisplay)}</a>` : ''}
   </footer>
 
-  <script>${buyScript()}</script>
+  <script src="/js/piece.js"></script>
 </body>
 </html>`;
 }
@@ -213,7 +215,7 @@ function renderBuy(piece, buyable, status, priceText) {
     return `<div class="pd-buy"><a class="btn btn-primary pd-buy-btn" href="${escapeHtml(piece.buyUrl)}">Buy Now</a></div>`;
   }
   // Otherwise on-site checkout by id (price is looked up server-side). The
-  // button's data-id drives the small inline script below.
+  // button's data-id drives js/piece.js.
   if (piece.id && (piece.price || piece.stripePriceId)) {
     const pickup = localPickup();
     const local = pickup.enabled
@@ -249,55 +251,6 @@ function renderPrints(piece, offers, settings) {
 // Minimal client script: start on-site checkout, fall back to the inquiry form.
 // Print/download buttons ([data-repro]) start their own checkout and show any
 // problem inline instead of leaving the page.
-function buyScript() {
-  return `
-  (function(){
-    document.querySelectorAll('[data-repro]').forEach(function(b){
-      b.addEventListener('click', async function(){
-        var status = document.querySelector('.pd-prints-status');
-        var label = b.textContent;
-        b.disabled = true; b.textContent = 'Starting checkout…';
-        try {
-          var res = await fetch('/api/checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pieceId: b.getAttribute('data-piece'), kind: b.getAttribute('data-repro'), printId: b.getAttribute('data-print') }),
-          });
-          var data = await res.json().catch(function(){ return {}; });
-          if (!res.ok || !data.url) throw new Error(data.error || 'Checkout is unavailable right now.');
-          window.location.href = data.url;
-        } catch (e) {
-          b.disabled = false; b.textContent = label;
-          if (status) status.textContent = e.message;
-        }
-      });
-    });
-  })();
-  (function(){
-    document.querySelectorAll('[data-buy-id]').forEach(function(btn){
-    btn.addEventListener('click', async function(){
-      var id = btn.getAttribute('data-buy-id');
-      var how = btn.getAttribute('data-buy-how');
-      var label = btn.textContent;
-      btn.disabled = true; btn.textContent = 'Starting checkout…';
-      try {
-        var res = await fetch('/api/checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(how ? { pieceId: id, how: how } : { pieceId: id }),
-        });
-        var data = await res.json().catch(function(){ return {}; });
-        if (!res.ok || !data.url) throw new Error(data.error || 'unavailable');
-        window.location.href = data.url;
-      } catch (e) {
-        // Checkout not configured (or failed) — don't lose the sale.
-        window.location.href = '/#intake-form';
-      }
-    });
-    });
-  })();`;
-}
-
 function altText(title, metaBits) {
   return metaBits ? `${title} — ${metaBits}, by ${SITE.name}` : `${title}, by ${SITE.name}`;
 }

@@ -500,16 +500,18 @@ export async function setupStatus(known = {}) {
   if (!/@/.test(String((cfg.contact || {}).email || ''))) need.push('contact.email (where customers write to you)');
   const tooShort = String(process.env.ADMIN_PASSWORD || '').length < 16;
   const cronOff = String(process.env.CRON_SECRET || '').trim().length < 16;
+  const keyWeak = String(process.env.STUDIO_DATA_KEY || '').trim().length < 32;
   let twoStep = false;
   try { const { readState, isEnrolled } = await import('./_twofactor.js'); twoStep = isEnrolled(await readState()); } catch { /* reported as not done */ }
   const steps = [
     {
       id: 'security', required: true, card: '', title: 'Lock your sign-in',
       why: 'Your admin controls where the money goes. A long password plus a code from your phone keeps anyone else out, even if they guess the password.',
-      done: !tooShort && twoStep && !cronOff,
+      done: !tooShort && twoStep && !cronOff && !keyWeak,
       detail: [
         tooShort ? 'Your admin password is shorter than 16 characters. In Vercel, open Settings → Environment Variables, change ADMIN_PASSWORD to at least 16 characters (a few unrelated words in a row works well), then Redeploy.' : 'Password: long enough.',
         twoStep ? 'Two-step sign-in: on.' : 'Two-step sign-in: not on yet. You set it up the next time you sign in.',
+        keyWeak ? `Data key: ${String(process.env.STUDIO_DATA_KEY || '').trim() ? 'too short' : 'missing'}. Add STUDIO_DATA_KEY in Vercel: a random value of 32+ characters from your password manager, saved there too. It encrypts your records; without it they're locked with your admin password, so changing the password would lock them away. Redeploy; your records move over on their own. See docs/KEYS.md.` : 'Data key: set.',
         cronOff ? 'Daily job: OFF. Add CRON_SECRET in Vercel (a random value of 16+ characters, e.g. from your password manager) and Redeploy. Without it there is no morning email, no clean-up of old download copies, and no daily check that every paid order was finished.' : 'Daily job: on.',
       ].join(' '),
       note: 'If you lose your phone: sign in with your password and one of your 10 recovery codes in the code box. Each one works once. If you lost the recovery codes too: in Vercel add RESET_2FA with the value 1, Redeploy, sign in, and set up the app again with the setup code we email you. Then delete RESET_2FA and Redeploy.',
@@ -551,6 +553,29 @@ export async function setupStatus(known = {}) {
       detail: payOk ? '' : 'Finish “Take payments” first.',
     },
   ];
+  // Selling paid downloads makes a private store REQUIRED (second review,
+  // 2026-12-05): a public address isn't protection for what buyers pay for.
+  let sellsFiles = false;
+  try {
+    const { readManifest } = await import('./_manifest.js');
+    const m = await readManifest();
+    sellsFiles = [...(m.paintings || []), ...(m.sculptures || [])].some((p) => p && p.download);
+  } catch { /* unknown: not required yet */ }
+  if (sellsFiles) {
+    const privateOn = Boolean(String(process.env.PRIVATE_BLOB_READ_WRITE_TOKEN || '').trim());
+    steps.push({
+      id: 'private-files', required: true, card: '', title: 'Protect paid downloads',
+      why: 'You sell downloads. The files buyers pay for must be in a private store, so only a paying buyer’s short-lived link opens them.',
+      done: privateOn,
+      detail: privateOn ? 'Private store: connected.' : 'Not connected. In Vercel → Storage → Create → Blob, choose access Private and connect it with the variable prefix PRIVATE_BLOB, then Redeploy. Check Vercel’s Blob pricing for your plan first. Until then, paid downloads can’t be bought.',
+    });
+  }
+  steps.push({
+    id: 'firewall', required: false, card: '', title: 'Sign-in rate limit in Vercel (recommended)',
+    why: 'A Vercel Firewall rule stops floods of sign-in attempts before they reach the site. The site already limits and pauses sign-in on its own; this is a second layer.',
+    done: false,
+    detail: 'Vercel → your project → Firewall → New rule: path equals /api/verify, method POST, action Rate limit, 10 requests per 60 seconds per IP, then Deny. Whether your plan includes rate-limit rules is shown there.',
+  });
   for (const [id, title, why] of [
     ['printful', 'Sell prints (optional)', 'Printful prints and ships paper and canvas prints when one is bought. Skip it if you only sell originals.'],
     ['list', 'Grow a mailing list (optional)', 'Signups go straight onto a Zoho Campaigns list you can email. Without it, each signup is just emailed to you.'],
@@ -695,6 +720,9 @@ const CRITICAL = /stripe|vercel|github|zoho|porkbun|google|gmail|apple|icloud|ba
 // Each alert: { level: critical | warn | info, text, section }
 export function buildAlerts({ vault, checks, manifest, now = Date.now() }) {
   const out = [];
+  if (String(process.env.STUDIO_DATA_KEY || '').trim().length < 32) {
+    out.push({ level: 'critical', text: 'Your records need their own encryption key: add STUDIO_DATA_KEY (32+ random characters, kept in your password manager) in Vercel and Redeploy. Until then they are locked with your admin password, and changing the password would lock them away. See docs/KEYS.md.', section: 'status' });
+  }
   if (String(process.env.CRON_SECRET || '').trim().length < 16) {
     out.push({ level: 'critical', text: 'The daily job is off: add CRON_SECRET (16+ random characters) in Vercel → Settings → Environment Variables and Redeploy. It sends the morning email, cleans up old download copies and finishes any paid order whose notice from Stripe went missing.', section: 'status' });
   }

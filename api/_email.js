@@ -37,7 +37,7 @@
 const STUDIO_ADDRESS = (() => { try { return siteInfo().email; } catch { return ''; } })();
 const FORMSUBMIT = `https://formsubmit.co/ajax/${STUDIO_ADDRESS}`;
 import { siteInfo } from './_config.js';
-import { getSetting } from './_settings.js';
+import { getSetting, zohoDc } from './_settings.js';
 // Settings come from Vercel or the admin's Connections screen (_settings.js).
 const env = (k) => getSetting(k);
 
@@ -118,7 +118,7 @@ let cachedToken = { value: '', until: 0, for: '' };
 export async function zohoAccessToken() {
   const refresh = await env('ZOHO_CAMPAIGNS_REFRESH_TOKEN');
   if (cachedToken.value && cachedToken.for === refresh && Date.now() < cachedToken.until) return cachedToken.value;
-  const dc = (await env('ZOHO_DC')) || 'com';
+  const dc = zohoDc(await env('ZOHO_DC'));
   const params = new URLSearchParams({
     refresh_token: refresh,
     client_id: await env('ZOHO_CAMPAIGNS_CLIENT_ID'),
@@ -139,7 +139,7 @@ export async function zohoAccessToken() {
  */
 export async function addToList(email, { name = '', source = 'website' } = {}) {
   if ((await listProvider()) !== 'zoho-campaigns') return { listed: false, provider: 'none' };
-  const dc = (await env('ZOHO_DC')) || 'com';
+  const dc = zohoDc(await env('ZOHO_DC'));
   const token = await zohoAccessToken();
   const contact = { 'Contact Email': email };
   if (name) contact['First Name'] = oneLine(name).slice(0, 100);

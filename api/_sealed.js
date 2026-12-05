@@ -12,12 +12,37 @@ import { IS_PREVIEW } from './_manifest.js';
 
 const env = (k) => (process.env[k] || '').trim();
 function secret() { return env('STUDIO_DATA_KEY') || env('ADMIN_PASSWORD'); }
+
+// Keys files may still be locked with, newest first, tried when a file isn't
+// found under the current key; a file found is moved under the current key
+// (create-only) the first time it's read:
+//   STUDIO_DATA_KEY_PREVIOUS — the data key before a rotation;
+//   ADMIN_PASSWORD_PREVIOUS  — on an older install without a data key, the
+//                              password before it was changed (otherwise
+//                              changing the password locks the records away);
+//   ADMIN_PASSWORD           — records saved before STUDIO_DATA_KEY was added.
+// See docs/KEYS.md for backup, recovery and rotation.
+function olderSecrets() {
+  const cur = secret();
+  const out = [];
+  [env('STUDIO_DATA_KEY_PREVIOUS'), env('ADMIN_PASSWORD_PREVIOUS'), env('ADMIN_PASSWORD')].forEach((x) => {
+    if (x && x !== cur && !out.includes(x)) out.push(x);
+  });
+  return out;
+}
+
+// scrypt is slow on purpose; derive each secret's key once per instance.
+const derived = new Map();
+function deriveKey(s) {
+  if (!derived.has(s)) derived.set(s, crypto.scryptSync(s, 'studio-vault-v1', 32));
+  return derived.get(s);
+}
 export function sealKeySource() { return env('STUDIO_DATA_KEY') ? 'data key' : (env('ADMIN_PASSWORD') ? 'admin password' : ''); }
 
 // name '' is the business-records file (its original address).
 function keyAndPath(name, s = secret()) {
   if (!s) throw new Error('No STUDIO_DATA_KEY or ADMIN_PASSWORD is set.');
-  const key = crypto.scryptSync(s, 'studio-vault-v1', 32);
+  const key = deriveKey(s);
   const tag = crypto.createHash('sha256').update(`path:${s}`).digest('hex').slice(0, 40);
   return { key, path: `vault/${tag}${name ? `-${name}` : ''}${IS_PREVIEW ? '-preview' : ''}.bin` };
 }
@@ -99,13 +124,13 @@ async function readAt(kp) {
 export async function readSealed(name) {
   const found = await readAt(keyAndPath(name));
   if (found) return found;
-  if (env('STUDIO_DATA_KEY') && env('ADMIN_PASSWORD')) {
-    // No catch: an outage, a refusal or a damaged file on the old copy must
+  for (const older of olderSecrets()) {
+    // No catch: an outage, a refusal or a damaged file on an older copy must
     // surface, or a caller would take it as "nothing saved" and write an
     // empty record over the real one.
-    const old = await readAt(keyAndPath(name, env('ADMIN_PASSWORD')));
+    const old = await readAt(keyAndPath(name, older));
     if (old) {
-      // Moved under the data key, without overwriting: if another request
+      // Moved under the current key, without overwriting: if another request
       // moved (or changed) it first, theirs stands and is what's returned.
       const kp = keyAndPath(name);
       try {
