@@ -27,7 +27,10 @@ const LIMITS = {
 const EMAIL_RE = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+import { refuseDuringRestore } from './_maintenance.js';
+
 export default async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method === 'POST' && refuseLarge(req, res, SIZE_LIMITS.small)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });

@@ -142,3 +142,12 @@ dropped. Encrypted files move to a new key on first read (never overwriting).
 - **Data:** restore from your latest backup onto a site whose copy is
   missing or damaged (restore never overwrites, so to replace a damaged
   record, delete that file in Vercel → Storage first).
+
+
+### Restore maintenance mode (final independent review)
+
+Before committing a records restore, disable external Stripe Payment Links and expire or settle outstanding Checkout Sessions. Pause fulfillment and other external writers. Set `RESTORE_MAINTENANCE=1` on every deployment with write access to the target stores, redeploy, remove access to old deployments, and wait for already-running functions and upload tokens to finish or expire. Keep backups of the original stores. For a new disposable installation, the same switch is required but there are no outstanding production operations to drain.
+
+While enabled, checkout (including receipt downloads and QR purchases), gift processing, webhooks, cron, uploads, listing saves, subscriptions and normal studio actions return 503. Owner sign-in and authenticated backup/restore actions remain available. Stripe retries webhook deliveries; do not resume until the restore and reconciliation are verified. The switch is intentionally not automatically cleared. If restoration stops midway, leave it set, resume the same restore and inspect any conflicts. Clear the switch and redeploy only after verification; re-enable external checkout links afterwards. This is an operator-enforced maintenance window, not a cross-object transaction; old deployments and external Stripe operations cannot be stopped by an environment variable on a different deployment.
+
+New high-resolution masters are fully decoded before activation; the conservative validation limit is 120 megapixels and 200 MiB compressed, in addition to the existing side limit. Existing masters are not automatically resized or deleted by this change. Actual function memory, execution time and private storage behavior must be verified on the release-gate project before commercial release.

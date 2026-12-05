@@ -364,7 +364,10 @@ async function notifyDownloadSale(stripe, session, req) {
 // The Node-style handler the logic below was written against. It's called by
 // the Web entry point at the bottom with a minimal req/res: req.body is the
 // raw Buffer, which readRawBody returns untouched.
+import { refuseDuringRestore } from './_maintenance.js';
+
 export async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

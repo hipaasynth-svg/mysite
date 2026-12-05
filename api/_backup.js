@@ -41,6 +41,7 @@ import { fetchExact } from './_blobread.js';
 import { knownSealTags, openSealedBytes, sealMac, sealMacMatches, updateSealed, readSealed } from './_sealed.js';
 import { installationId, envName } from './_install.js';
 import { mediaPath, assertWritable, isPreview } from './_media.js';
+import { restoreMaintenance } from './_maintenance.js';
 
 export const BACKUP_VERSION = 2;
 const MAX_FILE = Math.floor(2.8 * 1024 * 1024); // base64 adds a third: inside the 4 MB records limit
@@ -68,7 +69,12 @@ function phaseOf(path) {
 export function backupPath(p) {
   if (typeof p !== 'string') return false;
   if (p === MANIFEST_PATH) return true;
-  if (rawName(p) === null) return false;
+  const match = SEALED.exec(p);
+  if (!match) return false;
+  // Do not enumerate or export another installation's encrypted records,
+  // even when its storage happens to share this environment's namespace.
+  const tags = knownSealTags();
+  if (![tags.current, ...tags.older].includes(match[1])) return false;
   if (isPreviewFile(p) !== isPreview()) return false;
   return !TRANSIENT.test(recordName(p));
 }
@@ -173,7 +179,7 @@ export async function restoreBegin(index) {
   }
   if (b.env !== envName()) problems.push(`made on ${b.env}, this is ${envName()}`);
   if (!sealMacMatches(macText(b), b.mac)) problems.push('its signature doesn’t match this site’s keys (made elsewhere, altered, or under a different STUDIO_DATA_KEY)');
-  const fresh = !(await readSealed('').catch(() => null));
+  const fresh = !(await readSealed(''));
   const mine = await installationId();
   const pinned = String(process.env.INSTALLATION_ID || '').trim();
   if (b.installation !== mine && (!fresh || (pinned && pinned !== b.installation))) problems.push(`from another installation (${b.installation}); this site is ${mine}`);
@@ -235,11 +241,21 @@ async function bytesAt(path) {
  * the listings when the media were restored into a new store.
  */
 export async function restoreCommit(restoreId, { replace = [], allowReplace = false, mediaHost = null } = {}) {
+  if (!restoreMaintenance()) throw userErr('Set RESTORE_MAINTENANCE=1, redeploy, and drain all outstanding writers before committing a restore. Nothing was changed.');
   const plan = await readSealed(planName(cleanId(restoreId)));
   if (!plan) throw userErr('That restore wasn’t started (or has finished).');
   const missing = plan.files.filter((f) => !plan.staged.includes(f.path));
   if (missing.length) throw userErr(`${missing.length} file(s) aren’t staged yet, so nothing was written. Stage them all first.`);
   if (replace.length && !allowReplace) throw userErr('Replacing records needs your password typed again.');
+  // Recheck every pending staged object before the first live write. On a
+  // resumed commit, already-applied files need not still be staged.
+  for (const f of plan.files) {
+    const retryKept = (plan.kept || []).includes(f.path) && allowReplace && replace.includes(f.path);
+    if (plan.done.includes(f.path) && !retryKept) continue;
+    const buf = await bytesAt(stagePath(plan.id, f.path));
+    if (!buf || buf.length !== f.size || sha(buf) !== f.sha256) throw userErr(`${f.path}: the staged copy is missing or changed; stage it again. No additional live files were written.`);
+    validateContent(f.path, buf);
+  }
   const results = [];
   const ordered = [...plan.files].sort((a, b) => phaseOf(a.path) - phaseOf(b.path));
   for (const f of ordered) {
