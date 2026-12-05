@@ -27,13 +27,23 @@ export default class Stripe {
   constructor(key) { this.key = key; }
   get checkout() {
     return { sessions: {
-      list: async (args) => {
+      // Not async: like Stripe's, the result is both awaitable and (for the
+      // completed-sessions listing) async-iterable.
+      list: (args) => {
         calls.push(['sessions.list', args]);
-        if (args && args.payment_intent) return { data: Object.values(state.sessions).filter((s) => s.payment_intent && s.payment_intent.id === args.payment_intent) };
+        if (args && args.payment_intent) return Promise.resolve({ data: Object.values(state.sessions).filter((s) => s.payment_intent && s.payment_intent.id === args.payment_intent) });
         if (args && args.status === 'complete') {
-          return { data: Object.values(state.sessions).filter((s) => (s.status || 'complete') === 'complete').map(clone), has_more: false };
+          const c = args.created || {};
+          const data = Object.values(state.sessions)
+            .filter((s) => (s.status || 'complete') === 'complete')
+            .filter((s) => (c.gte === undefined || s.created >= c.gte) && (c.lt === undefined || s.created < c.lt))
+            .map(clone);
+          // Like Stripe's list: awaitable for one page, or async-iterable
+          // for auto-pagination (for await ... of).
+          const page = { data, has_more: false };
+          return { then: (ok, no) => Promise.resolve(page).then(ok, no), [Symbol.asyncIterator]: async function* () { yield* data; } };
         }
-        return { data: state.open };
+        return Promise.resolve({ data: state.open });
       },
       create: async (args, opts) => {
         calls.push(['sessions.create', args, opts]);

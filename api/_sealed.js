@@ -40,6 +40,14 @@ function deriveKey(s) {
 export function sealKeySource() { return env('STUDIO_DATA_KEY') ? 'data key' : (env('ADMIN_PASSWORD') ? 'admin password' : ''); }
 
 // name '' is the business-records file (its original address).
+/** The 40-character path tag a secret's files carry (vault/<tag>-name.bin). */
+export function sealTag(s) { return crypto.createHash('sha256').update(`path:${s}`).digest('hex').slice(0, 40); }
+/** Tags of the current secret and every older one still configured. */
+export function knownSealTags() {
+  const cur = secret();
+  return { current: cur ? sealTag(cur) : '', older: olderSecrets().map(sealTag) };
+}
+
 function keyAndPath(name, s = secret()) {
   if (!s) throw new Error('No STUDIO_DATA_KEY or ADMIN_PASSWORD is set.');
   const key = deriveKey(s);
