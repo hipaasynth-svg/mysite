@@ -40,6 +40,38 @@ function deriveKey(s) {
 export function sealKeySource() { return env('STUDIO_DATA_KEY') ? 'data key' : (env('ADMIN_PASSWORD') ? 'admin password' : ''); }
 
 // name '' is the business-records file (its original address).
+/** The 40-character path tag a secret's files carry (vault/<tag>-name.bin). */
+export function sealTag(s) { return crypto.createHash('sha256').update(`path:${s}`).digest('hex').slice(0, 40); }
+/**
+ * Open a sealed file's bytes with the current key or any older one still
+ * configured. Returns { data, tag } or throws (kind 'undecryptable'). The
+ * AES-GCM tag makes this an authenticity check too: only a file sealed with
+ * one of this site's keys opens.
+ */
+export function openSealedBytes(buf) {
+  for (const s of [secret(), ...olderSecrets()].filter(Boolean)) {
+    try { return { data: decrypt(buf, deriveKey(s)), tag: sealTag(s) }; } catch { /* next key */ }
+  }
+  throw Object.assign(new Error('This file can’t be opened with this site’s keys.'), { kind: 'undecryptable' });
+}
+/** An HMAC with a key derived from the data key: proves a backup index came from this site. */
+export function sealMac(text) {
+  return crypto.createHmac('sha256', deriveKey(`${secret()}:backup-mac`)).update(text).digest('hex');
+}
+export function sealMacMatches(text, mac) {
+  for (const s of [secret(), ...olderSecrets()].filter(Boolean)) {
+    const want = crypto.createHmac('sha256', deriveKey(`${s}:backup-mac`)).update(text).digest('hex');
+    if (typeof mac === 'string' && mac.length === want.length && crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(want))) return true;
+  }
+  return false;
+}
+
+/** Tags of the current secret and every older one still configured. */
+export function knownSealTags() {
+  const cur = secret();
+  return { current: cur ? sealTag(cur) : '', older: olderSecrets().map(sealTag) };
+}
+
 function keyAndPath(name, s = secret()) {
   if (!s) throw new Error('No STUDIO_DATA_KEY or ADMIN_PASSWORD is set.');
   const key = deriveKey(s);

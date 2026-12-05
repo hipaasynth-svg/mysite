@@ -1231,7 +1231,7 @@
         if (!res.ok) throw new Error(data.error || `Failed (${res.status})`);
         finSales = data.sales || [];
         finYear = data.year;
-        status.textContent = `${finSales.length} sale${finSales.length === 1 ? '' : 's'} in ${data.year}.${data.truncated ? ' Only the first 2,000 checkouts were read.' : ''}`;
+        status.textContent = `${finSales.length} sale${finSales.length === 1 ? '' : 's'} in ${data.year}.${data.truncated ? ' Only the first 2,000 checkouts were read.' : ''}${data.unverified && data.unverified.length ? ` Not counted: ${data.unverified.length} untagged payment${data.unverified.length === 1 ? '' : 's'} with no sign ${data.unverified.length === 1 ? 'it' : 'they'} came from this site (a Payment Link, or another site on the same Stripe account); check ${data.unverified.length === 1 ? 'it' : 'them'} in Stripe.` : ''}`;
         renderFinance();
         csvBtn.hidden = !finSales.length;
       } catch (err) {

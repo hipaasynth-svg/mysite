@@ -798,3 +798,24 @@ export async function sendDigest() {
   const sent = await sendToStudio(`Studio: ${alerts.length} thing${alerts.length === 1 ? '' : 's'} need${alerts.length === 1 ? 's' : ''} you${urgent ? ` (${urgent} urgent)` : ''}`, fields);
   return { sent, alerts: alerts.length };
 }
+
+// The owner's calendar year as Unix seconds [start, end), in their time zone
+// (TIME_ZONE in Vercel, an IANA name like "America/Los_Angeles"; default
+// the studio's Central time). Daylight saving is handled by Intl, so a sale
+// at 11 pm on 31 December counts in that year wherever the owner is.
+export function yearBounds(year) {
+  const tz = String(process.env.TIME_ZONE || '').trim() || 'America/Chicago';
+  return { start: localMidnightUtc(year, tz), end: localMidnightUtc(year + 1, tz), timeZone: tz };
+}
+function offsetMs(utcMs, tz) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(utcMs)).reduce((o, p) => { o[p.type] = p.value; return o; }, {});
+  return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - utcMs;
+}
+function localMidnightUtc(year, tz) {
+  let guess = Date.UTC(year, 0, 1);
+  try {
+    for (let i = 0; i < 2; i += 1) guess = Date.UTC(year, 0, 1) - offsetMs(guess, tz);
+  } catch { guess = Date.UTC(year, 0, 1, 6); } // unknown zone: Central, as before
+  return Math.floor(guess / 1000);
+}
