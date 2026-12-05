@@ -71,3 +71,31 @@ test('a legacy record that can’t be decrypted is reported, not treated as abse
 test('confirmed absence (no current, no legacy) still reads as nothing saved', async () => {
   assert.equal(await S.readSealed('never-written'), null);
 });
+
+// --- Second review (2026-12-05): head() succeeds, then the read doesn't ----
+
+test('head() finds the file but the read answers 404: not "nothing saved"', async () => {
+  await S.updateSealed('ledger404', () => ({ n: 1 }));
+  const path = [...blob.store.keys()].find((p) => p.endsWith('-ledger404.bin'));
+  blob.faults.failGet = (p) => (p === path ? 404 : 0);
+  let called = false;
+  await assert.rejects(() => S.updateSealed('ledger404', (d) => { called = true; return { n: (d ? d.n : 0) + 1 }; }), (e) => e.kind === 'unavailable');
+  assert.equal(called, false, 'never mutated as if empty');
+  blob.faults.failGet = null;
+  assert.equal((await S.readSealed('ledger404')).n, 1);
+});
+
+test('the manifest: head() finds it but the read answers 404: no read-modify-write', async () => {
+  await M.writeManifest({ ...M.EMPTY_MANIFEST, paintings: [{ id: 'p1', status: 'sold' }], rev: 0 });
+  blob.faults.failGet = (p) => (p === M.MANIFEST_PATH ? 404 : 0);
+  assert.equal(await M.readManifestForWrite(), null);
+});
+
+test('head() and the read disagree on the version every time: refused, not accepted', async () => {
+  await S.updateSealed('flip', () => ({ v: 1 }));
+  await S.updateSealed('flip', () => ({ v: 2 }));
+  blob.faults.staleReads = 10; // every read serves the previous version
+  await assert.rejects(() => S.updateSealed('flip', (d) => ({ v: d.v + 1 })), (e) => e.kind === 'unavailable');
+  blob.faults.staleReads = 0;
+  assert.equal((await S.readSealed('flip')).v, 2);
+});

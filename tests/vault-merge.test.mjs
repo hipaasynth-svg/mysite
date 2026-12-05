@@ -112,3 +112,21 @@ test('end to end: two devices save at once, the loser merges, and both devicesâ€
   assert.deepEqual(final.expenses.map((x) => x.id).sort(), ['laptop-expense', 'phone-expense', 'start']);
   assert.equal(final.rev, phone.rev + 1);
 });
+
+test('a conflict survives a reload and shows on the other device until one of them resolves it', async () => {
+  const start = await ops.saveVault({ expenses: [e('a', 1)] });
+  await ops.saveVault({ ...start, expenses: [e('a', 9)] }); // device B saves first
+  const mineEdit = { ...start, expenses: [e('a', 5)] }; // device A, stale
+  let err;
+  await assert.rejects(ops.saveVault(mineEdit), (x) => { err = x; return x.conflict; });
+  const merged = merge(start, mineEdit, err.current).vault;
+  await ops.saveVault(merged);
+  const onB = await ops.loadVault(); // device B reloads
+  assert.equal(onB.conflicts.length, 1);
+  assert.equal(onB.expenses[0].amount, 9);
+  const resolved = win.VaultMerge.resolve(onB, onB.conflicts[0].id, 'mine'); // B picks A's value
+  await ops.saveVault(resolved);
+  const onA = await ops.loadVault(); // device A reloads
+  assert.equal(onA.conflicts.length, 0);
+  assert.equal(onA.expenses[0].amount, 5);
+});

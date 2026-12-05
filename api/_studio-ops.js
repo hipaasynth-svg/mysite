@@ -553,6 +553,29 @@ export async function setupStatus(known = {}) {
       detail: payOk ? '' : 'Finish “Take payments” first.',
     },
   ];
+  // Selling paid downloads makes a private store REQUIRED (second review,
+  // 2026-12-05): a public address isn't protection for what buyers pay for.
+  let sellsFiles = false;
+  try {
+    const { readManifest } = await import('./_manifest.js');
+    const m = await readManifest();
+    sellsFiles = [...(m.paintings || []), ...(m.sculptures || [])].some((p) => p && p.download);
+  } catch { /* unknown: not required yet */ }
+  if (sellsFiles) {
+    const privateOn = Boolean(String(process.env.PRIVATE_BLOB_READ_WRITE_TOKEN || '').trim());
+    steps.push({
+      id: 'private-files', required: true, card: '', title: 'Protect paid downloads',
+      why: 'You sell downloads. The files buyers pay for must be in a private store, so only a paying buyer’s short-lived link opens them.',
+      done: privateOn,
+      detail: privateOn ? 'Private store: connected.' : 'Not connected. In Vercel → Storage → Create → Blob, choose access Private and connect it with the variable prefix PRIVATE_BLOB, then Redeploy. Check Vercel’s Blob pricing for your plan first. Until then, paid downloads can’t be bought.',
+    });
+  }
+  steps.push({
+    id: 'firewall', required: false, card: '', title: 'Sign-in rate limit in Vercel (recommended)',
+    why: 'A Vercel Firewall rule stops floods of sign-in attempts before they reach the site. The site already limits and pauses sign-in on its own; this is a second layer.',
+    done: false,
+    detail: 'Vercel → your project → Firewall → New rule: path equals /api/verify, method POST, action Rate limit, 10 requests per 60 seconds per IP, then Deny. Whether your plan includes rate-limit rules is shown there.',
+  });
   for (const [id, title, why] of [
     ['printful', 'Sell prints (optional)', 'Printful prints and ships paper and canvas prints when one is bought. Skip it if you only sell originals.'],
     ['list', 'Grow a mailing list (optional)', 'Signups go straight onto a Zoho Campaigns list you can email. Without it, each signup is just emailed to you.'],

@@ -84,7 +84,7 @@ async function degraded(why) {
   try {
     const { sendToStudio } = await import('./_email.js');
     await sendToStudio('Sign-in protection is running degraded', {
-      What_happened: `Sign-in protection couldn't use storage: ${String(why).slice(0, 200)}. Wrong tries are still limited on each server (stricter than usual), but not shared between servers until storage is back.`,
+      What_happened: `Sign-in protection couldn't use storage: ${String(why).slice(0, 200)}. Sign-in is refused for every address you haven't signed in from recently, until storage is back.`,
       When: new Date().toISOString(),
       What_to_do: 'Usually nothing: it recovers by itself. If this repeats, check Vercel Blob in the Vercel dashboard (Storage).',
     }, { toOwner: true, ownerOnly: true });
@@ -108,20 +108,38 @@ function prune(d, now) {
   }
 }
 
+// Fail closed (second review, 2026-12-05): counts kept in one instance's
+// memory are not distributed protection, so while the shared records can't
+// be read or written, sign-in is REFUSED for every address except those the
+// owner fully signed in from recently and that this instance already knows.
+// (The admin needs storage to work anyway, so this costs the owner little.)
+export const STORAGE_PAUSE_MS = 60 * 1000;
+let lastReason = '';
+/** Why the last lockedFor() answer was non-zero: 'tries' | 'site' | 'storage'. */
+export const lockReason = () => lastReason;
+
 /** Milliseconds this address (or the whole site) is still paused for, or 0. */
 export async function lockedFor(req) {
+  lastReason = '';
   const k = keyOf(req);
   const now = Date.now();
   const left = (e) => (e && e.until ? Math.max(0, Math.min(e.until - now, LOCK_MS)) : 0);
   const { data: d, ok } = await load();
+  if (!ok) {
+    const known = knownCache.data || {};
+    if (known[k] && now - known[k] < KNOWN_DAYS * 86400000) return 0;
+    lastReason = 'storage';
+    return STORAGE_PAUSE_MS;
+  }
   const m = mem.get(k);
   // While storage can't be read, this instance's own count locks sooner.
   const memLocked = !ok && m && m.n >= DEGRADED_MAX_TRIES && now - m.first < WINDOW_MS ? LOCK_MS - Math.min(LOCK_MS, now - m.first) : 0;
   const own = Math.max(left(m), left(d[k]), memLocked);
   const overBudget = budget.used >= WRITE_BUDGET && now - budget.first < WINDOW_MS ? WINDOW_MS - (now - budget.first) : 0;
   const site = Math.max(left(mem.get('_site')), left(d._site), overBudget);
-  if (own) return own;
+  if (own) { lastReason = 'tries'; return own; }
   if (!site) return 0;
+  lastReason = 'site';
   // A site-wide pause doesn't hold an address the owner signs in from.
   const known = await knownAddresses();
   return known[k] && now - known[k] < KNOWN_DAYS * 86400000 ? 0 : site;
@@ -166,6 +184,8 @@ export async function recordFailure(req) {
       }, { tries: 6 });
       if (written) { cache = { at: Date.now(), data: written, ok: true }; sharedSite = written._site; }
     } catch (err) {
+      // Couldn't share the count: stop accepting tries until storage is back.
+      cache = { at: Date.now(), data: cache.data || {}, ok: false };
       await degraded(`a wrong try couldn't be recorded (${(err && err.message) || err})`);
     }
   }
