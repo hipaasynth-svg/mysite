@@ -20,7 +20,8 @@ test('a named site keeps its home page, and /blueprint leaves the live list off'
   const b = await call(page, { method: 'GET', query: { p: 'blueprint' } });
   assert.equal(b.code, 200);
   assert.match(b.body, /Site Blueprint/);
-  assert.match(b.body, /BLUEPRINT_START = \{"named":true\}/);
+  assert.match(b.body, /<script type="application\/json" id="bp-start">\{"named":true\}<\/script>/);
+  assert.doesNotMatch(b.body, /<script>/, "no inline script: the CSP forbids them");
   assert.equal(b.headers['x-robots-tag'], 'noindex');
 });
 

@@ -25,11 +25,9 @@
     </header>
     <div id="bp-root"><noscript><p>The blueprint needs JavaScript to draw. The same map is in the README on GitHub.</p></noscript></div>
   </main>
-  <script>window.BLUEPRINT_START = /*START_STATUS*/null;</script>
+  <script type="application/json" id="bp-start">/*START_STATUS*/null</script>
   <script src="/js/blueprint-data.js"></script>
   <script src="/js/blueprint.js"></script>
-  <script>
-    if (window.renderBlueprint) window.renderBlueprint(document.getElementById('bp-root'), { start: window.BLUEPRINT_START });
-  </script>
+  <script src="/js/blueprint-start.js"></script>
 </body>
 </html>

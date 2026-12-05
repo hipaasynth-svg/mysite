@@ -90,7 +90,7 @@
        Vercel dashboard; the script 404s harmlessly until then. -->
   <script defer src="/_vercel/insights/script.js"></script>
   <!-- If a resized photo ever fails, show the original instead. -->
-  <script>document.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.full&&t.src!==t.dataset.full){t.removeAttribute('srcset');t.src=t.dataset.full;}},true);</script>
+  <script src="/js/img-fallback.js"></script>
 </head>
 <body>
 

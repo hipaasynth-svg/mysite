@@ -126,3 +126,42 @@ test('an older site without a data key can recover its records after a password 
     process.env.ADMIN_PASSWORD = PW; process.env.STUDIO_DATA_KEY = dataKey; delete process.env.ADMIN_PASSWORD_PREVIOUS;
   }
 });
+
+// The pages carry no inline script or inline event handler, so the strict
+// Content-Security-Policy (script-src 'self') can be enforced. JSON data
+// blocks (type="application/json" / "application/ld+json") don't run.
+const INLINE_SCRIPT = /<script(?![^>]*\bsrc=)(?![^>]*type="application\/(?:ld\+)?json")[^>]*>/i;
+const INLINE_HANDLER = /<[a-z][^>]*\son[a-z]+\s*=/i;
+async function renderedPages() {
+  const M = await import('../api/_manifest.js');
+  await M.writeManifest({ ...M.EMPTY_MANIFEST, paintings: [{ id: 'p1', url: 'https://x.public.blob.vercel-storage.com/a.jpg', title: 'Fox </script><script>alert(1)</script>', price: '308', status: 'available' }], rev: 0 });
+  const get = async (mod, query = {}) => (await call((await import(mod)).default, { method: 'GET', query, headers: { host: 'www.example.test' } })).body;
+  const pages = { home: await get('../api/home.js'), piece: await get('../api/piece.js', { slug: 'fox-script-script-alert-1-script' }) };
+  for (const p of ['blueprint', 'gift', 'admin', 'tag', 'window']) pages[p] = await get('../api/page.js', { p });
+  return pages;
+}
+
+test('no page has an inline script or inline event handler (strict CSP can be enforced)', async () => {
+  const pages = await renderedPages();
+  assert.match(String(pages.piece), /pd-buy-btn/, 'the piece page rendered');
+  for (const [name, html] of Object.entries(pages)) {
+    assert.doesNotMatch(String(html), INLINE_SCRIPT, `${name}: inline <script>`);
+    assert.doesNotMatch(String(html), INLINE_HANDLER, `${name}: inline on…= handler`);
+  }
+});
+
+test('a piece title can’t break out of the page’s search-engine data block', async () => {
+  const { piece } = await renderedPages();
+  assert.doesNotMatch(String(piece), /<script>alert\(1\)/);
+});
+
+test('the strict policy is enforced, not just reported', async () => {
+  const fs = await import('node:fs');
+  const cfg = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const all = cfg.headers.flatMap((h) => h.headers);
+  const csp = all.find((h) => h.key === 'Content-Security-Policy').value;
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /unsafe-inline[^;]*;?\s*$|script-src[^;]*unsafe/);
+  assert.match(csp, /frame-ancestors 'self'/);
+  assert.match(csp, /object-src 'none'/);
+});

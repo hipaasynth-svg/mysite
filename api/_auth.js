@@ -35,7 +35,9 @@ export async function whoIs(req, { count = true } = {}) {
     // Only a full owner session; an 'enroll' session can only set up
     // two-step sign-in (api/verify.js).
     if (s.payload.r !== 'owner') return null;
-    if (s.payload.iat < await sessionEpoch()) return null; // signed out everywhere
+    // "<=": a session made in the same millisecond as "sign out everywhere"
+    // is ended too (fail closed; that person just signs in again).
+    if (s.payload.iat <= await sessionEpoch()) return null; // signed out everywhere
     return { role: 'owner', sid: s.payload.sid };
   }
   const provided = h['x-admin-password'];
