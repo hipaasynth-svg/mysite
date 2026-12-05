@@ -20,7 +20,7 @@
 import Stripe from 'stripe';
 import { readManifestExact, updateManifest } from './_manifest.js';
 import { ownership, isOurs, legacyTags } from './_install.js';
-import { canonicalOrigin } from './_origin.js';
+import { canonicalOrigin, startedHere } from './_origin.js';
 import { claimSale, saleClaim, updateSaleClaim, releaseSale, beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { stampGift, reconcileGift } from './_gift.js';
 import { loadConfig, siteInfo } from './_config.js';
@@ -89,16 +89,6 @@ async function sessionPi(stripe, session) {
 
 // Was this checkout started on this site? Its success_url is one of this
 // site's origins (the current one, or a domain it used before).
-function startedHere(session) {
-  const url = String((session && session.success_url) || '');
-  if (!url) return false;
-  let host = '';
-  try { host = new URL(url).host.toLowerCase(); } catch { return false; }
-  const mine = new Set(legacyTags().map((d) => d.toLowerCase()));
-  try { const c = canonicalOrigin(); if (c) mine.add(new URL(c).host.toLowerCase()); } catch { /* none set */ }
-  return mine.has(host) || mine.has(host.replace(/^www\./, '')) || mine.has(`www.${host}`);
-}
-
 async function findOriginal(stripe, session) {
   const md = session.metadata || {};
   const owner = await ownership(md);

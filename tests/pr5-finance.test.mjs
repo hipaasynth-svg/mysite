@@ -46,3 +46,14 @@ test('a sale at 11 pm on 31 December local time counts in that year', async () =
   sale('cs_nye', { install: 'in_testsite01', install_env: 'development', kind: 'original' }, Date.parse('2027-01-01T07:00:00Z')); // 11 pm PST, 31 Dec 2026
   assert.deepEqual((await year(2026)).sales.map((s) => s.id), ['cs_nye']);
 });
+
+test('an untagged payment with no sign it came from this site is listed, never counted as income', async () => {
+  const { canonicalOrigin } = await import('../api/_origin.js');
+  sale('cs_untagged_here', { kind: 'original', pieceId: 'p1' });
+  stripe.state.sessions.cs_untagged_here.success_url = `${canonicalOrigin()}/?purchase=success`;
+  sale('cs_untagged_elsewhere', { kind: 'original', pieceId: 'p1' });
+  stripe.state.sessions.cs_untagged_elsewhere.success_url = 'https://another-shop.example/thanks';
+  const r = await year();
+  assert.deepEqual(r.sales.map((s) => s.id), ['cs_untagged_here']);
+  assert.deepEqual(r.unverified.map((s) => s.id), ['cs_untagged_elsewhere']);
+});

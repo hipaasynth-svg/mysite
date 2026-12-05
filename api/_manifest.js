@@ -76,7 +76,7 @@ function newestFirst(list, urlOf = (x) => x) {
     .map((x) => x.item);
 }
 
-function normalize(data) {
+export function normalize(data) {
   const galleries = { ...EMPTY_MANIFEST.galleries, ...(data.galleries || {}) };
   Object.keys(galleries).forEach((k) => {
     galleries[k] = Array.isArray(galleries[k]) ? newestFirst(galleries[k]) : [];
