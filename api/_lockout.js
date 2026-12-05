@@ -13,14 +13,24 @@
 // still needs the password and the code; nothing about checking credentials
 // is relaxed. Known addresses are stored only as fingerprints.
 //
-// Cost and abuse: tries are counted in this server instance's memory, so a
-// wrong try costs no storage operation. Only the START of a pause is written
-// to the owner's encrypted files (so every instance honours it), at most one
-// write per WRITE_GAP_MS per instance, a site pause always. (Writing every
-// wrong try let anyone run up billed storage operations; on the free plan,
-// enough of them blocks the whole store and takes the site down.)
-// If stored pauses can't be read, sign-in still works (the password and code
-// are still checked): a storage hiccup must never lock the owner out.
+// Shared accounting (review 2026-12-05): EVERY wrong try is counted in the
+// owner's encrypted storage, so the limits hold across all serverless
+// instances (an instance-memory count alone let an attacker spread guesses
+// over instances). The storage cost is bounded:
+//   • once the site-wide pause starts, unknown addresses are refused before
+//     their password is even checked, so nothing more is written: at most
+//     about SITE_MAX + 1 writes per 15-minute window, plus the owner's own
+//     known addresses (each capped by its per-address limit);
+//   • each instance also has a hard budget (WRITE_BUDGET per window); past
+//     it, that instance pauses sign-in for unknown addresses itself.
+// On Vercel's free plan even this bound is a real share of the monthly
+// storage operations; a Vercel Firewall rate-limit rule on /api/verify (see
+// docs/COMMERCIAL-READINESS.md) stops floods before they reach this code.
+//
+// Storage failures never switch protection off: counts are also kept in this
+// instance's memory and enforced from there (with a stricter per-address
+// limit while storage can't be read), and the owner is emailed, at most once
+// an hour, that sign-in protection is running degraded.
 //
 // The address comes from x-vercel-forwarded-for / x-forwarded-for, which
 // Vercel sets itself and overwrites if a client sends them (Vercel docs,
@@ -32,18 +42,20 @@ import { readSealed, updateSealed } from './_sealed.js';
 const FILE = 'signin-attempts';
 const KNOWN_FILE = 'signin-known';
 export const MAX_TRIES = 5;
+export const DEGRADED_MAX_TRIES = 3;
 export const SITE_MAX = 50;
 const WINDOW_MS = 15 * 60 * 1000;
 export const LOCK_MS = 15 * 60 * 1000;
 const CACHE_MS = 5 * 1000;
-const WRITE_GAP_MS = 30 * 1000;
+export const WRITE_BUDGET = 60;
 const KNOWN_DAYS = 30;
 const MAX_KNOWN = 20;
 
-let cache = { at: 0, data: null };
+let cache = { at: 0, data: null, ok: true };
 let knownCache = { at: 0, data: null };
 const mem = new Map(); // fingerprint -> { n, first, until }, plus '_site'
-let lastWrite = 0;
+let budget = { first: 0, used: 0 };
+let lastAlert = 0;
 
 export function ipOf(req) {
   const h = (req && req.headers) || {};
@@ -53,11 +65,30 @@ export function ipOf(req) {
 const keyOf = (req) => crypto.createHash('sha256').update(`signin:${ipOf(req)}`).digest('hex').slice(0, 32);
 
 async function load() {
-  if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
-  let data = {};
-  try { data = (await readSealed(FILE)) || {}; } catch { data = {}; }
-  cache = { at: Date.now(), data };
-  return data;
+  if (cache.data && Date.now() - cache.at < CACHE_MS) return cache;
+  try {
+    const data = (await readSealed(FILE)) || {};
+    cache = { at: Date.now(), data, ok: true };
+  } catch (err) {
+    cache = { at: Date.now(), data: cache.data || {}, ok: false };
+    await degraded(`the sign-in records couldn't be read (${(err && err.message) || err})`);
+  }
+  return cache;
+}
+
+// Protection running on this instance's memory alone: say so, loudly.
+async function degraded(why) {
+  console.error('sign-in protection degraded:', why);
+  if (Date.now() - lastAlert < 60 * 60 * 1000) return;
+  lastAlert = Date.now();
+  try {
+    const { sendToStudio } = await import('./_email.js');
+    await sendToStudio('Sign-in protection is running degraded', {
+      What_happened: `Sign-in protection couldn't use storage: ${String(why).slice(0, 200)}. Wrong tries are still limited on each server (stricter than usual), but not shared between servers until storage is back.`,
+      When: new Date().toISOString(),
+      What_to_do: 'Usually nothing: it recovers by itself. If this repeats, check Vercel Blob in the Vercel dashboard (Storage).',
+    }, { toOwner: true, ownerOnly: true });
+  } catch { /* the limits still hold */ }
 }
 
 async function knownAddresses() {
@@ -81,10 +112,14 @@ function prune(d, now) {
 export async function lockedFor(req) {
   const k = keyOf(req);
   const now = Date.now();
-  const left = (e) => (e && e.until ? Math.min(e.until - now, LOCK_MS) : 0);
-  const d = await load();
-  const own = Math.max(0, left(mem.get(k)), left(d[k]));
-  const site = Math.max(0, left(mem.get('_site')), left(d._site));
+  const left = (e) => (e && e.until ? Math.max(0, Math.min(e.until - now, LOCK_MS)) : 0);
+  const { data: d, ok } = await load();
+  const m = mem.get(k);
+  // While storage can't be read, this instance's own count locks sooner.
+  const memLocked = !ok && m && m.n >= DEGRADED_MAX_TRIES && now - m.first < WINDOW_MS ? LOCK_MS - Math.min(LOCK_MS, now - m.first) : 0;
+  const own = Math.max(left(m), left(d[k]), memLocked);
+  const overBudget = budget.used >= WRITE_BUDGET && now - budget.first < WINDOW_MS ? WINDOW_MS - (now - budget.first) : 0;
+  const site = Math.max(left(mem.get('_site')), left(d._site), overBudget);
   if (own) return own;
   if (!site) return 0;
   // A site-wide pause doesn't hold an address the owner signs in from.
@@ -92,42 +127,50 @@ export async function lockedFor(req) {
   return known[k] && now - known[k] < KNOWN_DAYS * 86400000 ? 0 : site;
 }
 
-/** Count one wrong try from this address. */
+/** Count one wrong try from this address: in storage (shared) and in memory. */
 export async function recordFailure(req) {
   const k = keyOf(req);
   const now = Date.now();
-  const bump = (key) => {
-    let e = mem.get(key);
-    if (!e || (now - e.first > WINDOW_MS && !(e.until > now))) e = { n: 0, first: now, until: 0 };
-    e.n += 1;
-    mem.set(key, e);
-    return e;
+  const bump = (e) => {
+    const cur = e && (now - e.first <= WINDOW_MS || e.until > now) ? { ...e } : { n: 0, first: now, until: 0 };
+    cur.n += 1;
+    if (cur.n >= MAX_TRIES && !(cur.until > now)) cur.until = now + LOCK_MS;
+    return cur;
+  };
+  const bumpSite = (e) => {
+    const cur = e && (now - e.first <= WINDOW_MS || e.until > now) ? { ...e } : { n: 0, first: now, until: 0 };
+    cur.n += 1;
+    if (cur.n > SITE_MAX && !(cur.until > now)) cur.until = now + LOCK_MS;
+    return cur;
   };
   for (const [key, e] of mem) if (key !== k && key !== '_site' && !(e.until > now) && now - e.first > WINDOW_MS) mem.delete(key);
-  const e = bump(k);
-  const s = bump('_site');
-  let ipLock = false;
-  let sitePause = false;
-  if (e.n >= MAX_TRIES && !(e.until > now)) { e.until = now + LOCK_MS; ipLock = true; }
-  if (s.n > SITE_MAX && !(s.until > now)) { s.until = now + LOCK_MS; sitePause = true; }
-  if (!ipLock && !sitePause) return e;
+  const e = bump(mem.get(k));
+  mem.set(k, e);
+  const s0 = mem.get('_site');
+  const s = bumpSite(s0);
+  mem.set('_site', s);
+  const startedSitePause = s.until > now && !(s0 && s0.until > now);
 
-  // A pause just started: share it with the other instances, at most one
-  // write per WRITE_GAP_MS here (a site pause always gets through).
-  if (sitePause || now - lastWrite >= WRITE_GAP_MS) {
-    lastWrite = now;
+  // The shared count. Budgeted per instance so cost can't run away.
+  if (now - budget.first > WINDOW_MS) budget = { first: now, used: 0 };
+  let sharedSite = null;
+  if (budget.used < WRITE_BUDGET) {
+    budget.used += 1;
     try {
       const written = await updateSealed(FILE, (d) => {
         d = d || {};
         prune(d, now);
-        if (ipLock) d[k] = { n: e.n, first: e.first, until: Math.max(e.until, (d[k] && d[k].until) || 0) };
-        if (sitePause) d._site = { n: s.n, first: s.first, until: Math.max(s.until, (d._site && d._site.until) || 0) };
+        d[k] = bump(d[k]);
+        d._site = bumpSite(d._site);
         return d;
       }, { tries: 6 });
-      if (written) cache = { at: Date.now(), data: written };
-    } catch { /* the pause still holds on this instance */ }
+      if (written) { cache = { at: Date.now(), data: written, ok: true }; sharedSite = written._site; }
+    } catch (err) {
+      await degraded(`a wrong try couldn't be recorded (${(err && err.message) || err})`);
+    }
   }
-  if (sitePause) {
+  const sitePauseNow = startedSitePause || (sharedSite && sharedSite.until > now && sharedSite.n === SITE_MAX + 1);
+  if (sitePauseNow) {
     try {
       const { sendToStudio } = await import('./_email.js');
       await sendToStudio('Sign-in to your site is paused for 15 minutes', {
@@ -146,7 +189,7 @@ export async function clearFailures(req) {
   const k = keyOf(req);
   const m = mem.get(k);
   if (m && !(m.until > Date.now())) mem.delete(k);
-  const d = await load();
+  const { data: d } = await load();
   if (!d[k]) return;
   try {
     const written = await updateSealed(FILE, (cur) => {
@@ -155,7 +198,7 @@ export async function clearFailures(req) {
       delete cur[k];
       return cur;
     });
-    if (written) cache = { at: Date.now(), data: written };
+    if (written) cache = { at: Date.now(), data: written, ok: true };
   } catch { /* best effort */ }
 }
 
@@ -183,8 +226,9 @@ export async function rememberOwnerAddress(req) {
 }
 
 export function forgetLockoutCache() {
-  cache = { at: 0, data: null };
+  cache = { at: 0, data: null, ok: true };
   knownCache = { at: 0, data: null };
   mem.clear();
-  lastWrite = 0;
+  budget = { first: 0, used: 0 };
+  lastAlert = 0;
 }

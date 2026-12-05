@@ -5,9 +5,12 @@ what was found, what is fixed (with the test that proves it), and what still
 stands between this codebase and a commercial release. Each hardening PR
 updates it.
 
-**Current recommendation: NO-GO.** Payment and storage integrity blockers are
-fixed in PRs awaiting review; security, private storage, backup/restore and a
-verified fresh installation are not done yet (see the checklist at the end).
+**Current recommendation: NO-GO.** An independent review (2026-12-05) found
+further blockers in PRs 1–3; all 23 are addressed below with a regression
+test each, but passing tests are not proof of correctness against the real
+Vercel Blob, Stripe and Printful, which can't be reached from the test
+environment. Private storage, backup/restore and a verified fresh
+installation are still not done (see the checklist at the end).
 
 ## Audited baseline
 
@@ -93,9 +96,9 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | G4 | Gift-sold email sent twice when webhook and success page race | Low | metadata flag after send | lease (PR 2) | "a gift sale is announced once…" |
 | C1 | Daily job callable by anyone with a `vercel-cron` user agent when `CRON_SECRET` unset | High | user-agent fallback | `CRON_SECRET` required; setup + alerts say so (PR 2) | existing cron-secret test |
 | F1 | Two simultaneous print-order attempts could both pass the "already placed?" checks | Medium | no lease (Printful `external_id` was a second guard) | lease around placement (PR 2) | "only one of two racing requests…" (mock only) |
-| A1 | Every wrong sign-in wrote a billed storage operation anyone could trigger | High | per-failure conditional write | in-memory counting; only a pause start is written, throttled (PR 3) | `security-hardening` "a bot hammering sign-in…" |
+| A1 | Every wrong sign-in wrote a billed storage operation anyone could trigger | **Superseded by R3.1–R3.4** (memory-only counting was not shared across instances). High | per-failure conditional write | in-memory counting; only a pause start is written, throttled (PR 3) | `security-hardening` "a bot hammering sign-in…" |
 | A2 | Password compare didn't trim: a pasted space/newline locked the owner out | Medium | exact compare | trimmed both sides (PR 3) | "a stray space…" |
-| A3 | Same error for a wrong password and a missing/wrong two-step code | Medium | one message | distinct messages; empty code not counted (PR 3) | "sign-in says whether…" |
+| A3 | Same error for a wrong password and a missing/wrong two-step code | **Superseded by R3.5** (distinct messages disclosed password validity). Medium | one message | distinct messages; empty code not counted (PR 3) | "sign-in says whether…" |
 | A4 | A deliberate site-wide pause locked the owner out | Medium | pause applied to everyone | known owner addresses (30 days) exempt from the site pause only (PR 3) | "a deliberate site-wide pause…" |
 | A7 | No request-body limits below Vercel's 4.5 MB | Medium | none | per-route limits, 413 (PR 3) | "oversized requests are refused…" |
 | A8 | Recovery codes single-use under concurrency | (verified, no defect) | updateSealed already removes the hash atomically | test added (PR 3) | "a recovery code used twice at the same moment…" |
@@ -137,6 +140,69 @@ audited, these are unknown, not "fine".
   listing (print masters, the manifest). The one gap is A11. AI image URLs
   are passed to the AI service, not fetched by the site.
 
+## Independent review, 2026-12-05
+
+Every item was first reproduced by a failing test (unless noted "already
+correct", where the test now guards it), then fixed on the PR's own branch and
+merged forward into the later stacked branches. Tests:
+`tests/review-pr1.test.mjs`, `tests/vault-merge.test.mjs`,
+`tests/review-pr2.test.mjs`, `tests/review-pr3.test.mjs`. Concurrency uses
+the storage fake's barrier; "another server instance" is the same modules
+with their in-memory state cleared; time is moved with a controlled
+`Date.now`; faults (stale reads, missing ETags, 403/503 on chosen files)
+are injected per file.
+
+### PR 1 (storage)
+
+| # | Finding | Before | Fix | Test (failed before) |
+|---|---|---|---|---|
+| R1.1 | Vault merge was whole-record "this device wins" | the other device's money figures overwritten | field-level three-way merge; a field both changed keeps the saved value in the record and BOTH values in `vault.conflicts` (persisted, sanitised, max 200) until the owner picks one in the admin banner | "the same money field changed on both…" |
+| R1.2 | Edit-vs-delete | an edit here to a record deleted elsewhere was **silently dropped** | kept and flagged; a delete here of a record edited elsewhere keeps their edit and is flagged; the admin warns before leaving with unsaved changes | "edited here, deleted on the other device…", "deleted here, edited…" |
+| R1.3 | A read with no ETag was accepted as exact | missing response/head ETag passed | `fetchExact` refuses (`err.unverified`) unless head() and the response both carry the same ETag; no read-modify-write happens. Evidence the store sends it: `@vercel/blob` 2.9.0's own `get()` reads `response.headers.get("etag")`. **Not verified against the live store from here** (blocked by the network policy): a store that stopped sending ETags would make saves fail loudly, not corrupt data | "a read with no ETag header…", "head() reporting no ETag…", "a sealed update refuses…" |
+| R1.4 | Legacy record migration turned every error into "nothing saved" | `.catch(() => null)` | typed errors: `permission`, `unavailable`, `undecryptable`, `unverified`; only a confirmed not-found reads as absent | "a permission failure…", "a legacy record that can’t be decrypted…" |
+| R1.5 | Migration failure could create an empty replacement | an outage on the old copy → empty record written under the new key | no write unless the old copy is confirmed absent; migrates once storage is back | "a storage outage on the legacy record…", "a storage outage during key migration…" |
+
+### PR 2 (payments)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| R2.1 | Pieces Sold before claims existed could be sold again | no claim + Sold in this round: only the historical winner (old code stamped `original_sale=won`) gets it; any other payment finds a `legacy` claim and is refunded | "a piece sold before sale claims existed…", "…historical winner’s own late retry…" |
+| R2.2 | Listing round not checked in manifest changes | every status change checks `listing`; a payment for an ended round never touches the current listing and is refunded unless it was that round's winner | "a delayed webhook from an earlier listing round…", "a delayed failure from an earlier round…" (already correct) |
+| R2.3 | Manual claims had no owner | per-save token; `releaseManualSale` releases only that token's claim | "a failed save releases only the by-hand claim it took itself" |
+| R2.4 | Partial failure taking several manual claims left claims stuck (and the error escaped) | taken claims are given back; 503, nothing saved | "marking several pieces Sold: if one claim fails…" |
+| R2.5 | Gift redemption vs refund/dispute race | after each redemption and on every refund/dispute webhook the ledger is compared with Stripe; an overdrawn certificate is flagged and the owner emailed once per state. **Limit:** Stripe and the ledger can't change in one atomic step; this detects and alerts, it can't prevent a refund made in the Stripe Dashboard mid-redemption | "a refund landing during a redemption is caught…" |
+| R2.6 | A reused request id with a different amount was reported as done | refused with a conflict error | "a request id reused with a different amount…" |
+| R2.7 | Delayed payments: failed/canceled could be re-reserved | handled by PaymentIntent state (succeeded → sold; processing → reserved; canceled / requires_payment_method → released and remembered per piece as failed, so a late "completed" or the sweep never re-reserves) | "a "completed" event arriving after the payment already failed…", "the daily sweep never recreates a reservation…", "…reserves a still-processing payment" (already correct) |
+| R2.8 | Refund attempted on an unpaid PaymentIntent | a duplicate still clearing is marked `duplicate_pending` and refunded when it succeeds | "a duplicate payment still clearing is not refunded…" |
+| R2.9 | Untagged payments matched by piece id alone | also requires the checkout's `success_url` host to be this site's (current or previous domain); a Stripe Price ID match is still enough | "an untagged payment naming a piece id is ours only with evidence…" |
+| R2.10 | Leases not fenced | `beginOnce` returns a token; finish/abandon act only for the holder; a retry after an order is placed returns "already" | "a worker whose lease expired can’t finish or abandon…", "a fulfilment that outlives its lease…" |
+| R2.11 | Crash recovery untested | crash after Printful accepted but before Stripe was stamped: the retry finds the order by `external_id`; one order (the fake Printful refuses a duplicate `external_id`, as Printful does) | "a crash after Printful accepted the order…" (already correct) |
+
+### PR 3 (authentication)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| R3.1/2 | Sign-in limits were per server instance | every wrong try is counted in shared encrypted storage (and in memory); 5 per address and 50 site-wide hold across instances | "five wrong tries spread over five server instances…", "a spread-out attack across instances…" |
+| R3.3 | Bounded cost / firewall | cost bound: once the site pause starts, unknown addresses are refused before their password is checked, so at most about 51 writes per 15 minutes plus the owner's known addresses; each instance also has a hard budget of 60 writes per window (past it, that instance pauses unknown addresses). **Hosting dependency:** on the Hobby plan this is still a noticeable share of monthly storage operations under sustained attack. Recommended owner action (not done: production change): a Vercel Firewall rate-limit rule on `POST /api/verify`, e.g. 10 requests per 60 s per IP, action deny. The CLI and dashboard support `rate_limit` rules; which plans include them, and how many, couldn't be confirmed from the documentation available here, so check the Firewall tab | "storage cost stays bounded under a large attack" (≤ SITE_MAX + 25 writes for 1,000 tries) |
+| R3.4 | Storage failure disabled protection silently | counts still enforced from memory, stricter (3 per address) while storage can't be read; the owner is emailed at most hourly that protection is degraded | "when the attempt records can’t be read…" |
+| R3.5 | Password validity disclosed | with two-step on, a wrong password and a wrong code get the same answer; an empty code gets the same "type both" answer for any password (not checked, not counted); if the two-step setting can't be read, sign-in answers 503 rather than falling back to password-only. Before two-step is set up the password is the only factor, so "wrong password" reveals nothing more | "with two-step on, a wrong password and a wrong code get the same answer" |
+| R3.6 | Revocation across instances | each instance re-reads the sign-out time at most every 10 s; if it can't be read, owner sessions are refused (fail closed) | "“sign out everywhere” on one instance…" (already correct), "if the revocation record can’t be read…" |
+| R3.7 | Key-rotation migration failures | as R1.4/R1.5; tested with real records: vault expenses, a saved Stripe key, a helper and two-step state all readable after rotation; an outage mid-migration fails clearly and writes nothing | "rotating the data key keeps money records…", "a storage outage during key migration…" (already correct after R1.4) |
+
+Tests changed because the requirement changed (not to fit a defect):
+"a record edited on both devices…" (now field-level with kept conflicts);
+"sign-in says whether…" → "never says which part failed"; the 1,000-tries
+storage bound (≤5 → ≤ SITE_MAX + 5, because counts are now shared);
+the site-pause attack now sends a code (an empty-code guess is no longer a
+guess); `beginOnce` returns a token instead of `true`; the untagged-sale test
+carries this site's `success_url`.
+
+Remaining limitations: nothing here was run against the real Vercel Blob,
+Stripe or Printful; cross-instance behaviour is simulated in one process;
+the 5-second read cache means two instances can each accept a guess or two
+past the limit within that window; the 10-second sign-out cache bounds how
+fast "sign out everywhere" reaches other instances.
+
 ## Pull requests
 
 | PR | Scope | Status |
@@ -155,7 +221,8 @@ audited, these are unknown, not "fine".
 | Baseline 9e1118d | 147 pass, 0 fail |
 | PR 1 | 166 pass, 0 fail |
 | PR 2 | 187 pass, 0 fail |
-| PR 3 (so far) | 206 pass, 0 fail (3 consecutive full runs) |
+| PR 3 (before review) | 206 pass, 0 fail |
+| After review fixes: PR 1 / PR 2 / PR 3 | 177 / 214 / 242 pass, 0 fail (PR 3: 3 consecutive full runs) |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -164,15 +231,16 @@ or email was made in testing.
 
 ## Decisions needed from the owner
 
-1. **Private storage for masters, receipts and purchased files (D2).** Options:
+1. ~~Private storage (D2)~~ Decided: private Blob store (see 3). Original options: Options:
    (a) keep public Blob with unguessable paths, short-lived copies and honest
    wording (lowest cost, weakest); (b) private Blob storage served only through
    an authenticated function (if available on the account's plan: verify
    pricing first); (c) encrypt masters at rest and decrypt in a function
    (no new service; CPU and bandwidth cost per download). Recommendation
    pending a cost check.
-2. **Sign-in pause length for the product (A4).** 15 minutes (current) vs a
-   short pause with in-memory counting (as on codycarlson.art).
+2. ~~Sign-in pause length~~ Decided 2026-12-05: 15 minutes.
+3. Decided 2026-12-05: private storage for paid files and scans (after a
+   price check), and previews blocked from customer email and print orders.
 
 ## Installation requirements (so far)
 

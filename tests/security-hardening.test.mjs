@@ -31,13 +31,19 @@ async function enrol(ip = '203.0.113.5') {
   return { secret: start.body.secret, recovery: done.body.recoveryCodes };
 }
 
-test('sign-in says whether the password or the code failed; an empty code is not a guess', async () => {
+// Review 2026-12-05: with two-step on, the answer must not say WHICH part
+// was wrong (that confirmed a stolen password without the phone). An empty
+// code box gets the same "type both" answer for any password, so it reveals
+// nothing and is still not counted as a wrong try.
+test('sign-in never says which part failed; an empty code is not a guess', async () => {
   await enrol('203.0.113.6');
-  assert.match((await signIn('not-the-password-at-all', '', '203.0.113.6')).body.error, /password isn’t right/);
+  const a = await signIn('not-the-password-at-all', '000000', '203.0.113.6');
+  const b = await signIn(PW, '000000', '203.0.113.6');
+  assert.equal(a.body.error, b.body.error);
+  assert.match(a.body.error, /password and code don’t match/);
   const noCode = await signIn(PW, '', '203.0.113.6');
   assert.equal(noCode.body.needCode, true);
-  assert.match(noCode.body.error, /Password accepted\. Now type/);
-  assert.match((await signIn(PW, '000000', '203.0.113.6')).body.error, /that code didn’t match/);
+  assert.match(noCode.body.error, /password AND the 6-digit code/);
   for (let i = 0; i < 6; i++) await signIn(PW, '', '203.0.113.6');
   assert.notEqual((await signIn(PW, '', '203.0.113.6')).code, 429);
 });
@@ -66,7 +72,10 @@ test('a bot hammering sign-in barely touches storage, and fake gallery headers c
   for (let a = 0; a < 200; a++) {
     for (let i = 0; i < 5; i++) await signIn(`wrong-${a}-${i}-xxxxxxxxxxxx`, '', `198.18.${Math.floor(a / 250)}.${a % 250}`);
   }
-  assert.ok(blob.ops.put - before <= 5, `${blob.ops.put - before} storage writes for 1,000 wrong tries`);
+  // Review 2026-12-05: every wrong try is now counted in shared storage (so
+  // limits hold across instances); the cost bound is the site pause, which
+  // stops counting at SITE_MAX + 1.
+  assert.ok(blob.ops.put - before <= L.SITE_MAX + 5, `${blob.ops.put - before} storage writes for 1,000 wrong tries`);
   L.forgetLockoutCache(); blob.reset();
   const g0 = blob.ops.put;
   for (let i = 0; i < 50; i++) await call(gallery, { method: 'GET', headers: { 'x-forwarded-for': '203.0.113.77', 'x-admin-session': `s1.${'a'.repeat(20)}.${'b'.repeat(43)}`, 'x-admin-password': undefined } });
@@ -76,7 +85,9 @@ test('a bot hammering sign-in barely touches storage, and fake gallery headers c
 
 test('a deliberate site-wide pause can’t lock the owner out of an address they use', async () => {
   const { secret } = await enrol('192.0.2.10'); // the owner's own address, now known
-  for (let i = 0; i < 60; i++) await signIn(`attack-${i}-xxxxxxxxxxxx`, '', `198.18.1.${i}`);
+  // (An attack must send a code: with two-step on, a password with an empty
+  // code box isn't checked at all, so it learns nothing and isn't counted.)
+  for (let i = 0; i < 60; i++) await signIn(`attack-${i}-xxxxxxxxxxxx`, '123456', `198.18.1.${i}`);
   assert.equal((await signIn(PW, '', '192.0.2.99')).code, 429, 'a new address is held by the site pause');
   const owner = await signIn(PW, codeFor(secret, windowOf() + 1), '192.0.2.10');
   assert.equal(owner.code, 200, 'the owner, at a known address, with password and code, gets in');

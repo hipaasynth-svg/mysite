@@ -5,6 +5,20 @@ Every change that affects an installation is listed here. The version is in
 
 ## Unreleased (commercial-readiness hardening)
 
+### Independent review fixes (2026-12-05)
+- Two devices editing records at once: merged field by field; a money figure
+  both changed keeps both values until you pick one (top of the admin). An
+  edit is never dropped because another device deleted the record.
+- Storage reads must prove their version, and storage errors are never read
+  as "nothing saved".
+- Payments: old Sold pieces, relisted pieces, failed bank payments, duplicates
+  still clearing and untagged payments from other sites are all handled
+  safely; one-time jobs are fenced; gift certificates refunded mid-use alert
+  you.
+- Sign-in: wrong tries are counted across all servers; a storage problem
+  doesn't switch protection off (you get an email); with two-step on, the
+  site never says whether the password or the code was wrong.
+
 ### Storage integrity (PR 1)
 - Listings: the first save to an empty store only creates the file, so two
   first saves can't overwrite each other; a read for a save is checked to be

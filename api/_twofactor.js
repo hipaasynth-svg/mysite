@@ -47,11 +47,21 @@ export function isEnrolled(state) {
   return true;
 }
 
-/** Tokens issued before this time are refused ("sign out everywhere"). */
+/**
+ * Tokens issued at or before this time are refused ("sign out everywhere").
+ * Each instance re-reads it at most EPOCH_CACHE_MS apart, so a sign-out on
+ * one instance reaches every other within that time. If it can't be read,
+ * every owner session is refused (Infinity) until it can: a storage failure
+ * must never let a signed-out session back in. (The admin can't load
+ * without storage anyway.)
+ */
 export async function sessionEpoch() {
   if (Date.now() - epochCache.at < EPOCH_CACHE_MS) return epochCache.value;
-  let value = 0;
-  try { value = Number((await readState()).epoch) || 0; } catch { value = epochCache.value; }
+  let value;
+  try { value = Number((await readState()).epoch) || 0; } catch (err) {
+    console.error('sign-out record unreadable; refusing sessions:', (err && err.message) || err);
+    return Infinity; // not cached: the next request tries again
+  }
   epochCache = { at: Date.now(), value };
   return value;
 }

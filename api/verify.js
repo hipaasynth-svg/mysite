@@ -28,9 +28,13 @@ const WRONG = 'That password or code isn’t right.';
 // Sign-in says which part failed. Every wrong password still counts toward
 // the lockout, so knowing the password was right only helps someone who
 // already has it, and the app code still stands in their way.
+// With two-step sign-in on, a failure never says WHICH part was wrong
+// (review 2026-12-05): otherwise a stolen-password guess could be confirmed
+// without the phone. Before two-step is set up the password is the only
+// factor, so saying it was wrong reveals nothing more.
 const WRONG_PASSWORD = 'That password isn’t right. It must match ADMIN_PASSWORD in Vercel exactly (capitals count). Pasting it is safest.';
-const NEED_CODE = 'Password accepted. Now type the 6-digit code from your authenticator app (or a recovery code), and press Enter again.';
-const WRONG_CODE = 'Password accepted, but that code didn’t match. Type the newest 6-digit code from your authenticator app.';
+const NEED_CODE = 'Type your password AND the 6-digit code from your authenticator app (or a recovery code), then press Enter.';
+const WRONG_BOTH = 'That password and code don’t match. Check both: the password exactly as in Vercel, and the newest 6-digit code from your app.';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 
 async function tellOwner(subject, what, req) {
@@ -141,30 +145,37 @@ export default async function handler(req, res) {
     });
     return;
   }
+  let state;
+  try { state = await readState(); } catch {
+    // Can't tell whether two-step is on: never fall back to password-only.
+    res.status(503).json({ ok: false, error: 'Sign-in can’t check your two-step setting right now. Try again in a minute.' });
+    return;
+  }
+  const enrolled = isEnrolled(state);
+  const code = str(body.code, 40).trim();
+  if (enrolled && !code) {
+    // Asked for both, whatever the password was: the answer is the same for
+    // a right and a wrong password, so it reveals nothing and isn't counted.
+    res.status(401).json({ ok: false, needCode: true, error: NEED_CODE });
+    return;
+  }
   if (!matchesAdminPassword(password)) {
     await recordFailure(req);
-    res.status(401).json({ ok: false, error: WRONG_PASSWORD });
+    res.status(401).json(enrolled ? { ok: false, needCode: true, error: WRONG_BOTH } : { ok: false, error: WRONG_PASSWORD });
     return;
   }
 
-  const state = await readState();
-  if (!isEnrolled(state)) {
+  if (!enrolled) {
     // Right password, no two-step yet: a session that can ONLY set it up.
     const s = issueSession('enroll');
     res.status(200).json({ ok: true, role: 'enroll', token: s.token });
     return;
   }
 
-  const code = str(body.code, 40).trim();
-  if (!code) {
-    // Not a guess: the right password with the code box left empty.
-    res.status(401).json({ ok: false, needCode: true, error: NEED_CODE });
-    return;
-  }
   const step = await checkSecondStep(code);
   if (!step.ok) {
     await recordFailure(req);
-    res.status(401).json({ ok: false, needCode: true, error: WRONG_CODE });
+    res.status(401).json({ ok: false, needCode: true, error: WRONG_BOTH });
     return;
   }
   await clearFailures(req);
