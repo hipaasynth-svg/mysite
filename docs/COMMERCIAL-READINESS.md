@@ -362,3 +362,12 @@ afterwards.
 - Commercial license terms (LICENSE.md is untouched, as instructed).
 - Whether gift-certificate sales should be reported as a liability until
   redeemed (M1; currently cash basis).
+
+
+## Final independent review — proposed follow-up PR
+
+- Backup path filtering now requires a recognized current or configured older encryption-key tag, as well as the correct environment. Ambiguous vault reads during restore preflight propagate rather than treating an installation as empty.
+- Restore commit requires the explicit deployment maintenance switch; payment, webhook, cron, media and normal admin mutation routes reject requests while it is enabled. Pending staged objects are revalidated before live writes. The operator must isolate old deployments, drain existing writers, and disable external checkout links. This is not atomic activation across Blob objects.
+- New master uploads must fully decode and pass a version/size check before becoming current. A 120 MP / 200 MiB ceiling is a conservative resource guard for this validation path, not a measured production limit.
+- Regression tests added for maintenance interlock, unrelated encryption-key tags, and truncated image data. GitHub Actions and the real-environment gate must be checked; no live services or production data were used by this review.
+- Commercial release remains NO-GO until the isolated deployment gate passes and the owner reviews the full stack.

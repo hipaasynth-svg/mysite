@@ -25,6 +25,7 @@ import { readSealed, updateSealed } from './_sealed.js';
 import { sendToStudio } from './_email.js';
 import { cleanCrop, centeredCrop, cropToPixels, printFileSize, enlargement } from '../js/print-prep-math.js';
 import { getSetting } from './_settings.js';
+import { fetchExact } from './_blobread.js';
 
 export { SITE_TAG };
 
@@ -127,11 +128,36 @@ export async function inspectImage(buf, { formats = ['jpeg', 'png'], maxPixels =
   return { format: m.format, width: w, height: h };
 }
 
-async function headBytes(at, n = 1024 * 1024) {
-  const url = at.private ? await signedLink(at.pathname, 120) : at.url;
-  const res = await fetch(url, { headers: { Range: `bytes=0-${n - 1}` }, cache: 'no-store' });
-  if (!res.ok && res.status !== 206) throw new Error(`could not read the new scan (${res.status})`);
-  return Buffer.from(await res.arrayBuffer());
+// Full decoding can use substantially more memory than a header check.
+// Bound new uploads conservatively until the real function-size gate runs.
+export const MASTER_DECODE_MAX_PIXELS = 120000000;
+export const MASTER_DECODE_MAX_BYTES = 200 * 1024 * 1024;
+
+async function validateMaster(at, pathname) {
+  const bad = (message) => Object.assign(new Error(message), { userFacing: true });
+  if (!at.etag || at.size > MASTER_DECODE_MAX_BYTES) throw bad('The scan is too large or its stored version could not be verified.');
+  let buf;
+  if (at.private) {
+    buf = await readPrivate(pathname);
+  } else {
+    const res = await fetchExact(at);
+    if (!res.ok) throw bad('The new scan could not be read; the previous scan was kept.');
+    buf = Buffer.from(await res.arrayBuffer());
+  }
+  if (buf.length !== at.size) throw bad('The scan was incomplete; the previous scan was kept.');
+  const img = await inspectImage(buf, { maxPixels: MASTER_DECODE_MAX_PIXELS });
+  const expected = pathname.endsWith('.png') ? 'png' : 'jpeg';
+  if (img.format !== expected) throw bad('The scan contents do not match its file type.');
+  try {
+    const { default: sharp } = await import('sharp');
+    // stats reads all pixels, rather than merely trusting the image header.
+    await sharp(buf, { limitInputPixels: MASTER_DECODE_MAX_PIXELS, failOn: 'warning', sequentialRead: true }).stats();
+  } catch {
+    throw bad('The complete scan could not be decoded; the previous scan was kept.');
+  }
+  const after = at.private ? await headPrivate(pathname) : await head(pathname);
+  if (!after.etag || after.etag !== at.etag || after.size !== at.size) throw bad('The scan changed during validation. Try again.');
+  return img;
 }
 
 /**
@@ -145,7 +171,7 @@ export async function commitMaster(pieceId, pathname) {
   assertWritable(pathname);
   const at = await locate(pathname);
   if (!at || !(at.size > 0)) throw Object.assign(new Error('The new scan isn’t in storage yet, so the current one was kept.'), { userFacing: true });
-  const img = await inspectImage(await headBytes({ ...at, pathname }));
+  const img = await validateMaster(at, pathname);
   let ref;
   await updateSealed(refName(pieceId), (cur) => {
     ref = { pathname, size: at.size, ...img, at: Date.now(), previous: cur && cur.pathname !== pathname ? cur.pathname : (cur && cur.previous) || '' };

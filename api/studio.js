@@ -55,7 +55,17 @@ function isCron(req) {
   return got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 
+import { restoreMaintenance, refuseDuringRestore } from './_maintenance.js';
+
+const RESTORE_ACTIONS = new Set(['backup-index', 'backup-file', 'backup-verify', 'backup-sign', 'restore-begin', 'restore-stage', 'restore-commit']);
+
 export default async function handler(req, res) {
+  // Keep the owner's authenticated recovery routes available. All other
+  // studio operations (including cron, reconciliation and settings) pause.
+  if (restoreMaintenance() && !(req.method === 'POST' && RESTORE_ACTIONS.has(req.body && req.body.action))) {
+    refuseDuringRestore(res);
+    return;
+  }
   if (req.method === 'POST' && refuseLarge(req, res, LIMITS.records)) return;
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET' && req.query && req.query.digest) {

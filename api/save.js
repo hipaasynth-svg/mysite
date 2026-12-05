@@ -85,7 +85,10 @@ async function setPrices(req, res, body) {
   }
 }
 
+import { refuseDuringRestore } from './_maintenance.js';
+
 export default async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method === 'POST' && refuseLarge(req, res, LIMITS.listings)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });

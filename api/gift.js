@@ -81,7 +81,10 @@ async function startCheckout(stripe, req, res, body) {
   res.status(200).json({ url: session.url });
 }
 
+import { refuseDuringRestore } from './_maintenance.js';
+
 export default async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method === 'POST' && refuseLarge(req, res, LIMITS.small)) return;
   const secret = await getSetting('STRIPE_SECRET_KEY');
   if (!secret) {

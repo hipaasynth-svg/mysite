@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 process.env.ADMIN_PASSWORD = 'correct-horse-battery-staple';
 process.env.STUDIO_DATA_KEY = 'k'.repeat(48);
+// Recovery tests run with the explicitly enabled deployment maintenance gate.
+process.env.RESTORE_MAINTENANCE = '1';
 const blob = await import('./fake-blob.mjs');
 const M = await import('../api/_manifest.js');
 const S = await import('../api/_settings.js');
@@ -223,4 +225,29 @@ test('after a commit that kept conflicts, replacing them (with the password) in 
   assert.equal(again.body.results.find((r) => r.path === vaultPath).result, 'replaced');
   forgetAll();
   assert.equal((await ops.loadVault()).expenses[0].what, 'canvas');
+});
+
+
+test('backup enumeration and direct export exclude an unrelated key in the same environment', async () => {
+  await fillInstall();
+  const foreign = 'vault/' + 'b'.repeat(40) + '-settings.bin';
+  await blob.put(foreign, Buffer.from('CCV1foreign'));
+  const idx = (await api({ action: 'backup-index' })).body;
+  assert.ok(!idx.files.some((f) => f.path === foreign));
+  assert.equal((await api({ action: 'backup-file', path: foreign })).code, 400);
+  assert.ok(idx.files.some((f) => f.path.endsWith('-settings.bin')));
+});
+
+test('a staged restore cannot commit without maintenance mode', async () => {
+  await fillInstall();
+  const backup = await takeBackup();
+  const begin = await api({ action: 'restore-begin', backup: { ...backup, files: backup.files.map(({ data, ...f }) => f) } });
+  assert.equal(begin.code, 200);
+  for (const f of backup.files) assert.equal((await api({ action: 'restore-stage', restoreId: begin.body.restoreId, path: f.path, data: f.data, sha256: f.sha256 })).code, 200);
+  delete process.env.RESTORE_MAINTENANCE;
+  try {
+    const denied = await api({ action: 'restore-commit', restoreId: begin.body.restoreId });
+    assert.equal(denied.code, 400);
+    assert.match(denied.body.error, /RESTORE_MAINTENANCE/);
+  } finally { process.env.RESTORE_MAINTENANCE = '1'; }
 });

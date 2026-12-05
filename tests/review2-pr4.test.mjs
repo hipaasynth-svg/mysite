@@ -98,3 +98,16 @@ test('new download sales need the private store (or an explicit opt-in)', async 
   const r = await call(checkout, { body: { pieceId: 'p1', kind: 'download' }, headers: { host: 'example.test' } });
   assert.equal(r.code, 503, JSON.stringify(r.body));
 });
+
+
+test('a scan with a valid header but truncated image data cannot replace a verified master', async () => {
+  await blob.put(path('a'), jpeg, { uploadedAt: OLD });
+  await P.commitMaster('p1', path('a'));
+  const full = await sharp({ create: { width: 256, height: 256, channels: 3, background: '#abc' } }).jpeg().toBuffer();
+  const truncated = full.subarray(0, full.length - 20);
+  const header = await P.inspectImage(truncated);
+  assert.equal(header.width, 256, 'the header alone still looks valid');
+  await blob.put(path('b'), truncated);
+  await assert.rejects(() => P.commitMaster('p1', path('b')), (e) => e.userFacing);
+  assert.equal((await P.findMaster('p1')).pathname, path('a'));
+});

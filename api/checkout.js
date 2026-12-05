@@ -48,7 +48,10 @@ function priceToCents(str) {
   return cents >= 50 ? cents : null;
 }
 
+import { refuseDuringRestore } from './_maintenance.js';
+
 export default async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method === 'POST' && refuseLarge(req, res, LIMITS.small)) return;
   if (req.method === 'GET' && req.query && req.query.download) {
     await deliverDownload(req, res);

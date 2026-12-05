@@ -146,7 +146,10 @@ const looksLike = (type, b) => (type === 'image/jpeg' ? b.length > 3 && b[0] ===
     : type === 'image/webp' ? b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP'
       : false);
 
+import { refuseDuringRestore } from './_maintenance.js';
+
 export default async function handler(req, res) {
+  if (refuseDuringRestore(res)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
