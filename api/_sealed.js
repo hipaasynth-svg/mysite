@@ -60,31 +60,57 @@ function decrypt(buf, key) {
   return JSON.parse(Buffer.concat([d.update(buf.subarray(32)), d.final()]).toString('utf8'));
 }
 
+// Storage failures are typed, never mistaken for "nothing saved":
+//   kind 'permission'    the store refused (bad/expired token, 401/403)
+//   kind 'unavailable'   anything transient (5xx, network)
+//   kind 'undecryptable' a file IS there but this key can't open it
+//   kind 'unverified'    its version couldn't be proven (_blobread.js)
+// Only a confirmed "not found" reads as null.
+function storageError(err, status) {
+  const msg = String((err && err.message) || err || '');
+  const st = status || (err && (err.status || err.statusCode));
+  const kind = st === 401 || st === 403 || /access denied|forbidden|token/i.test(msg) ? 'permission' : 'unavailable';
+  const e = new Error(kind === 'permission'
+    ? 'Storage refused access to saved data (check the Blob token). Nothing was changed.'
+    : `Could not read saved data (${status || msg || 'storage error'}). Nothing was changed; try again.`);
+  e.kind = kind;
+  return e;
+}
+function undecryptable() {
+  const e = new Error('Saved data can’t be unlocked with the current key. Was STUDIO_DATA_KEY or the admin password changed? Nothing was changed.');
+  e.kind = 'undecryptable';
+  return e;
+}
+
 // The saved object and the version (ETag) it is, from ONE head(): the
 // content is checked to be that very version (_blobread.js), so a cached
-// older copy can never pass as current. null when nothing is saved.
+// older copy can never pass as current. null only when nothing is saved.
 async function readVersion({ key, path }) {
   for (let i = 0; i < 3; i += 1) {
     let meta;
     try { meta = await head(path); } catch (err) {
-      // Only "not found" means nothing is saved yet. Any other failure must not
-      // read as empty: a save after it would overwrite the real data.
       if (err instanceof BlobNotFoundError) return null;
-      throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+      throw storageError(err);
     }
     let res;
     try { res = await fetchExact(meta); } catch (err) {
       if (err.stale) continue; // changed while being read: read again
-      throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+      if (err.unverified) throw err;
+      throw storageError(err);
     }
-    if (!res.ok) throw new Error(`Could not read saved data (${res.status})`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw storageError(null, res.status);
+    let buf;
+    try { buf = Buffer.from(await res.arrayBuffer()); } catch (err) { throw storageError(err); }
     try {
-      return { data: decrypt(Buffer.from(await res.arrayBuffer()), key), etag: meta.etag || null };
+      return { data: decrypt(buf, key), etag: meta.etag };
     } catch {
-      throw new Error('Saved data can’t be unlocked with the current key. Was STUDIO_DATA_KEY or the admin password changed?');
+      throw undecryptable();
     }
   }
-  throw new Error('Could not read saved data (it kept changing while being read). Try again.');
+  const e = new Error('Could not read saved data (it kept changing while being read). Nothing was changed; try again.');
+  e.kind = 'unavailable';
+  throw e;
 }
 
 async function readAt(kp) {
@@ -97,7 +123,10 @@ export async function readSealed(name) {
   const found = await readAt(keyAndPath(name));
   if (found) return found;
   for (const older of olderSecrets()) {
-    const old = await readAt(keyAndPath(name, older)).catch(() => null);
+    // No catch: an outage, a refusal or a damaged file on an older copy must
+    // surface, or a caller would take it as "nothing saved" and write an
+    // empty record over the real one.
+    const old = await readAt(keyAndPath(name, older));
     if (old) {
       // Moved under the current key, without overwriting: if another request
       // moved (or changed) it first, theirs stands and is what's returned.

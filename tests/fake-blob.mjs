@@ -12,14 +12,18 @@ let etagN = 0;
 // conditional puts lose a race, or the next N reads of a blob's URL be served
 // the PREVIOUS version (with its own ETag header), the way the real store's
 // CDN can serve a copy up to cacheControlMaxAge old.
-export const faults = { headErrors: 0, putConflicts: 0, staleReads: 0 };
+// noEtag: the next N URL reads come back WITHOUT an ETag header; headNoEtag:
+// the next N heads report no ETag. failHead / failGet: functions (path) that
+// return an Error to throw or an HTTP status to answer, for one file.
+export const faults = { headErrors: 0, putConflicts: 0, staleReads: 0, noEtag: 0, headNoEtag: 0, failHead: null, failGet: null };
 // Deterministic races: `hooks.beforePut` (async, may await a barrier) runs at
 // the start of every put, before the store is checked, so a test can line up
 // two writers that both read the same version.
 export const hooks = { beforePut: null };
 export const ops = { put: 0 }; // writes, for tests that count billed operations
 export function reset() {
-  store.clear(); faults.headErrors = 0; faults.putConflicts = 0; faults.staleReads = 0; hooks.beforePut = null; ops.put = 0;
+  store.clear(); faults.headErrors = 0; faults.putConflicts = 0; faults.staleReads = 0; faults.noEtag = 0; faults.headNoEtag = 0;
+  faults.failHead = null; faults.failGet = null; hooks.beforePut = null; ops.put = 0;
 }
 
 /** A barrier for `n` parties: each `await b.wait()` resolves once all n arrive. */
@@ -31,9 +35,13 @@ export function barrier(n) {
 
 export async function head(path) {
   if (faults.headErrors > 0) { faults.headErrors -= 1; throw new BlobError('Service unavailable'); }
+  const injected = faults.failHead && faults.failHead(path);
+  if (injected) throw injected;
   const b = store.get(path);
   if (!b) throw new BlobNotFoundError();
-  return { url: HOST + path, pathname: path, etag: b.etag, size: b.body.length, downloadUrl: HOST + path + '?download=1', uploadedAt: b.at };
+  let etag = b.etag;
+  if (faults.headNoEtag > 0) { faults.headNoEtag -= 1; etag = undefined; }
+  return { url: HOST + path, pathname: path, etag, size: b.body.length, downloadUrl: HOST + path + '?download=1', uploadedAt: b.at };
 }
 export async function put(path, body, opts = {}) {
   ops.put += 1;
@@ -72,8 +80,11 @@ globalThis.fetch = async (url, init) => {
   const u = String(url);
   if (u.startsWith(HOST)) {
     const path = decodeURIComponent(u.slice(HOST.length).split('?')[0]);
+    const status = faults.failGet && faults.failGet(path);
+    if (status) return new Response('injected', { status });
     const b = store.get(path);
     if (!b) return new Response('not found', { status: 404 });
+    if (faults.noEtag > 0) { faults.noEtag -= 1; return new Response(b.body, { status: 200 }); }
     if (faults.staleReads > 0 && b.prev) {
       faults.staleReads -= 1;
       return new Response(b.prev.body, { status: 200, headers: { etag: b.prev.etag } });

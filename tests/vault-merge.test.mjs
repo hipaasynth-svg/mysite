@@ -32,17 +32,61 @@ test('each side’s edit to a different record survives', () => {
   assert.deepEqual(vault.expenses.map((x) => [x.id, x.amount]), [['a', 5], ['b', 7]]);
 });
 
-test('a record edited on both devices keeps this device’s version and says so', () => {
+// Review 2026-12-05: whole-record "this device wins" overwrote the other
+// device's money figures. Now field by field; a field both changed keeps the
+// saved value in the record and BOTH values in vault.conflicts.
+test('a record edited on both devices: different fields both survive', () => {
+  const base = V([e('a', 1, 'paint')]);
+  const { vault, conflicts } = merge(base, V([e('a', 1, 'oil paint')]), V([e('a', 9, 'paint')]));
+  assert.equal(vault.expenses[0].amount, 9, 'their amount');
+  assert.equal(vault.expenses[0].what, 'oil paint', 'my description');
+  assert.equal(conflicts.length, 0);
+});
+
+test('the same money field changed on both: neither value is lost, the owner must choose', () => {
   const base = V([e('a', 1)]);
-  const { vault, bothChanged } = merge(base, V([e('a', 5)]), V([e('a', 9)]));
-  assert.equal(vault.expenses[0].amount, 5);
-  assert.deepEqual(bothChanged, [{ list: 'expenses', id: 'a' }]);
+  const { vault, conflicts } = merge(base, V([e('a', 5)]), V([e('a', 9)]));
+  assert.equal(vault.expenses[0].amount, 9, 'the saved value stays until the owner picks');
+  assert.equal(conflicts.length, 1);
+  assert.deepEqual([conflicts[0].list, conflicts[0].recordId, conflicts[0].field, conflicts[0].mine, conflicts[0].theirs], ['expenses', 'a', 'amount', '5', '9']);
+  assert.equal(vault.conflicts.length, 1, 'kept in the saved records until resolved');
+  const mine = win.VaultMerge.resolve(vault, conflicts[0].id, 'mine');
+  assert.equal(mine.expenses[0].amount, 5);
+  assert.equal(mine.conflicts.length, 0);
+  const theirs = win.VaultMerge.resolve(vault, conflicts[0].id, 'theirs');
+  assert.equal(theirs.expenses[0].amount, 9);
+  assert.equal(theirs.conflicts.length, 0);
+});
+
+test('edited here, deleted on the other device: the edit is never silently dropped', () => {
+  const base = V([e('a', 1)]);
+  const { vault, conflicts } = merge(base, V([e('a', 5)]), V([]));
+  assert.deepEqual(vault.expenses.map((x) => [x.id, x.amount]), [['a', 5]]);
+  assert.equal(conflicts[0].kind, 'deleted-there');
+  assert.deepEqual(win.VaultMerge.resolve(vault, conflicts[0].id, 'theirs').expenses, [], 'owner can confirm the delete');
+});
+
+test('deleted here, edited on the other device: their edit is kept and flagged', () => {
+  const base = V([e('a', 1)]);
+  const { vault, conflicts } = merge(base, V([]), V([e('a', 4)]));
+  assert.deepEqual(vault.expenses.map((x) => [x.id, x.amount]), [['a', 4]]);
+  assert.equal(conflicts[0].kind, 'deleted-here');
+  assert.deepEqual(win.VaultMerge.resolve(vault, conflicts[0].id, 'mine').expenses, [], 'owner can confirm my delete');
+});
+
+test('unresolved conflicts survive a save round-trip on the server', async () => {
+  const base = V([e('a', 1)]);
+  const { vault } = merge(base, V([e('a', 5)]), V([e('a', 9)]));
+  const saved = await ops.saveVault({ ...vault, rev: undefined, updatedAt: undefined });
+  assert.equal(saved.conflicts.length, 1);
+  assert.equal(saved.conflicts[0].mine, '5');
 });
 
 test('a delete here goes through, unless the other device changed that record', () => {
   const base = V([e('a', 1), e('b', 1)]);
-  const { vault } = merge(base, V([]), V([e('a', 1), e('b', 4)]));
+  const { vault, conflicts } = merge(base, V([]), V([e('a', 1), e('b', 4)]));
   assert.deepEqual(vault.expenses.map((x) => [x.id, x.amount]), [['b', 4]], 'a is deleted; b was changed there, so it stays');
+  assert.equal(conflicts.length, 1, 'and the owner is asked about b');
 });
 
 test('piece costs and the budget merge the same way', () => {

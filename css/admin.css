@@ -700,3 +700,8 @@
 .tfa-key code { font-size: .95rem; letter-spacing: .04em; word-break: break-all; }
 .tfa-codes { columns: 2; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; padding-left: 1.4rem; margin: 1rem 0; }
 #logout-all-btn { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; min-height: 44px; }
+
+/* Changes made on two devices at once, waiting for the owner to pick one. */
+.ops-conflicts { margin: .75rem 0; padding: .75rem; border: 1px solid #c0392b; border-radius: 8px; background: rgba(192, 57, 43, .06); }
+.ops-conflict { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.ops-conflict p { flex: 1 1 100%; margin: 0; }

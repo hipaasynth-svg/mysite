@@ -174,7 +174,12 @@ function recipientFrom(session) {
 // PaymentIntent id) is the second guard.
 export async function fulfillPrint(stripe, sessionId, cfg) {
   const lease = `print-${String(sessionId).replace(/[^\w-]/g, '').slice(0, 80)}`;
-  if (!(await beginOnce(lease))) {
+  const token = await beginOnce(lease);
+  if (!token) {
+    // Already placed (the lease is finished): say so instead of asking for a retry.
+    const done = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent'] }).catch(() => null);
+    const pm = done && done.payment_intent && typeof done.payment_intent === 'object' ? (done.payment_intent.metadata || {}) : {};
+    if (pm.printful_order_id) return { already: pm.printful_order_id };
     const e = new Error('This print order is being placed by another request; Stripe will retry.');
     e.retry = true;
     throw e;
@@ -183,11 +188,11 @@ export async function fulfillPrint(stripe, sessionId, cfg) {
   try {
     result = await placePrintOrder(stripe, sessionId, cfg);
   } catch (err) {
-    await abandonOnce(lease).catch(() => {});
+    await abandonOnce(lease, token).catch(() => {});
     throw err;
   }
   // Done for good once an order exists; otherwise (not paid yet) let a later try in.
-  if (result && (result.placed || result.already)) await finishOnce(lease); else await abandonOnce(lease);
+  if (result && (result.placed || result.already)) await finishOnce(lease, token); else await abandonOnce(lease, token);
   return result;
 }
 
