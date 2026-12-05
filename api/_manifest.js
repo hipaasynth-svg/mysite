@@ -2,6 +2,7 @@
 // in Vercel Blob at a fixed path, holding which photo URLs belong to which
 // gallery plus the collaborator section's content. It's the one thing the
 // admin "Save" button writes, and the one thing the public site reads.
+import { fetchExact } from './_blobread.js';
 import { head, put, BlobNotFoundError, BlobPreconditionFailedError } from '@vercel/blob';
 import { siteInfo } from './_config.js';
 
@@ -111,24 +112,37 @@ export async function readManifestExact() {
 
 // The exact latest copy plus its ETag, for a read-modify-write: pass the
 // etag to writeManifest and the write only lands if nobody else wrote in
-// between. A store with no manifest yet (a brand-new site) reads as empty,
-// revision 0. Any other failure returns null: never write after that.
+// between. A store with no manifest yet (a brand-new site) reads as empty
+// with etag null, and writeManifest then only CREATES it (two first saves
+// can't overwrite each other). Any other failure returns null: never write
+// after that. The content is checked to be the same version head() reported
+// (_blobread.js), so a minute-old CDN copy is never written back.
 export async function readManifestForWrite() {
-  try {
-    const meta = await head(MANIFEST_PATH);
-    const res = await fetch(meta.url, { cache: 'no-store' });
-    return res.ok ? { manifest: normalize(await res.json()), etag: meta.etag || null } : null;
-  } catch (err) {
-    // A preview with nothing saved yet starts from the live listings.
-    if (IS_PREVIEW) {
-      try {
-        const res = await fetch(await liveUrl(), { cache: 'no-store' });
-        return res.ok ? { manifest: normalize(await res.json()), etag: null } : null;
-      } catch { return null; }
+  for (let i = 0; i < 3; i += 1) {
+    let meta;
+    try {
+      meta = await head(MANIFEST_PATH);
+    } catch (err) {
+      if (!(err instanceof BlobNotFoundError)) return null; // a failed read is not "empty"
+      // A preview with nothing saved yet starts from the live listings; its
+      // first save creates its own file (etag null → create only).
+      if (IS_PREVIEW) {
+        try {
+          const res = await fetch(await liveUrl(), { cache: 'no-store' });
+          return res.ok ? { manifest: normalize(await res.json()), etag: null } : null;
+        } catch { return null; }
+      }
+      return { manifest: normalize({}), etag: null };
     }
-    if (err instanceof BlobNotFoundError) return { manifest: normalize({}), etag: null };
-    return null;
+    try {
+      const res = await fetchExact(meta);
+      return res.ok ? { manifest: normalize(await res.json()), etag: meta.etag || null } : null;
+    } catch (err) {
+      if (!err.stale) return null;
+      // Changed while being read: read again.
+    }
   }
+  return null;
 }
 
 // Read the manifest. Default: the cheap CDN read (may be up to ~1 minute
@@ -149,25 +163,34 @@ export async function readManifest({ fresh = false } = {}) {
   }
 }
 
-// Write the manifest blob, one revision past `manifest.rev`. With `etag`
-// (from readManifestForWrite) the write only lands if the blob hasn't changed
-// since it was read; otherwise it throws an error with .conflict = true and
-// nothing is written. Returns the new revision.
-export async function writeManifest(manifest, { etag = null } = {}) {
+// Write the manifest blob, one revision past `manifest.rev`.
+//   { etag: "<etag>" } (from readManifestForWrite): only if the blob is still
+//     that version.
+//   { etag: null } (readManifestForWrite found nothing saved): only if the
+//     blob still doesn't exist.
+// Either way a lost race throws an error with .conflict = true and nothing is
+// written. Called with no etag at all, the write is unconditional; that is
+// only for seeding a store (tests, a restore into an empty store).
+// Returns the new revision.
+export async function writeManifest(manifest, opts = {}) {
   const rev = (Number.isInteger(manifest.rev) ? manifest.rev : 0) + 1;
+  const conditional = Object.prototype.hasOwnProperty.call(opts, 'etag');
+  const etag = opts.etag;
   try {
     await put(MANIFEST_PATH, JSON.stringify({ ...manifest, rev, savedAt: new Date().toISOString() }), {
       access: 'public',
       contentType: 'application/json',
       addRandomSuffix: false,
-      allowOverwrite: true,
-      ...(etag ? { ifMatch: etag } : {}),
+      ...(conditional && etag ? { allowOverwrite: true, ifMatch: etag }
+        : conditional ? { allowOverwrite: false }
+          : { allowOverwrite: true }),
       // Keep CDN copies short-lived so a save shows on the site within about a
       // minute (readManifest reads through the CDN). Default would be 1 month.
       cacheControlMaxAge: 60,
     });
   } catch (err) {
-    if (err instanceof BlobPreconditionFailedError) {
+    const createRaced = conditional && !etag && /exist/i.test(String((err && err.message) || ''));
+    if (err instanceof BlobPreconditionFailedError || createRaced) {
       const e = new Error('The listings changed while this was being saved.');
       e.conflict = true;
       throw e;

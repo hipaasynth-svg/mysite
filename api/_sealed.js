@@ -6,6 +6,7 @@
 // STUDIO_DATA_KEY is added later, files saved under the admin password are
 // moved over the first time they're read.
 import crypto from 'node:crypto';
+import { fetchExact } from './_blobread.js';
 import { head, put, BlobNotFoundError, BlobPreconditionFailedError } from '@vercel/blob';
 import { IS_PREVIEW } from './_manifest.js';
 
@@ -34,21 +35,36 @@ function decrypt(buf, key) {
   return JSON.parse(Buffer.concat([d.update(buf.subarray(32)), d.final()]).toString('utf8'));
 }
 
-async function readAt({ key, path }) {
-  let meta;
-  try { meta = await head(path); } catch (err) {
-    // Only "not found" means nothing is saved yet. Any other failure must not
-    // read as empty: a save after it would overwrite the real data.
-    if (err instanceof BlobNotFoundError) return null;
-    throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+// The saved object and the version (ETag) it is, from ONE head(): the
+// content is checked to be that very version (_blobread.js), so a cached
+// older copy can never pass as current. null when nothing is saved.
+async function readVersion({ key, path }) {
+  for (let i = 0; i < 3; i += 1) {
+    let meta;
+    try { meta = await head(path); } catch (err) {
+      // Only "not found" means nothing is saved yet. Any other failure must not
+      // read as empty: a save after it would overwrite the real data.
+      if (err instanceof BlobNotFoundError) return null;
+      throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+    }
+    let res;
+    try { res = await fetchExact(meta); } catch (err) {
+      if (err.stale) continue; // changed while being read: read again
+      throw new Error(`Could not read saved data (${(err && err.message) || err})`);
+    }
+    if (!res.ok) throw new Error(`Could not read saved data (${res.status})`);
+    try {
+      return { data: decrypt(Buffer.from(await res.arrayBuffer()), key), etag: meta.etag || null };
+    } catch {
+      throw new Error('Saved data can’t be unlocked with the current key. Was STUDIO_DATA_KEY or the admin password changed?');
+    }
   }
-  const res = await fetch(`${meta.url}?v=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Could not read saved data (${res.status})`);
-  try {
-    return decrypt(Buffer.from(await res.arrayBuffer()), key);
-  } catch {
-    throw new Error('Saved data can’t be unlocked with the current key. Was STUDIO_DATA_KEY or the admin password changed?');
-  }
+  throw new Error('Could not read saved data (it kept changing while being read). Try again.');
+}
+
+async function readAt(kp) {
+  const v = await readVersion(kp);
+  return v ? v.data : null;
 }
 
 /** The saved object, or null when nothing has been saved yet. */
@@ -57,7 +73,21 @@ export async function readSealed(name) {
   if (found) return found;
   if (env('STUDIO_DATA_KEY') && env('ADMIN_PASSWORD')) {
     const old = await readAt(keyAndPath(name, env('ADMIN_PASSWORD'))).catch(() => null);
-    if (old) { await writeSealed(name, old); return old; }
+    if (old) {
+      // Moved under the data key, without overwriting: if another request
+      // moved (or changed) it first, theirs stands and is what's returned.
+      const kp = keyAndPath(name);
+      try {
+        await put(kp.path, encrypt(old, kp.key), {
+          access: 'public', contentType: 'application/octet-stream',
+          addRandomSuffix: false, allowOverwrite: false, cacheControlMaxAge: 60,
+        });
+      } catch (err) {
+        if (!/exist/i.test(String((err && err.message) || ''))) throw err;
+        return (await readAt(kp)) || old;
+      }
+      return old;
+    }
   }
   return null;
 }
@@ -81,14 +111,12 @@ export async function writeSealed(name, obj) {
 export async function updateSealed(name, mutate, { tries = 4 } = {}) {
   const kp = keyAndPath(name);
   for (let i = 0; i < tries; i += 1) {
-    let etag = null;
-    let current = null;
-    try {
-      etag = (await head(kp.path)).etag;
-    } catch (err) {
-      if (!(err instanceof BlobNotFoundError)) throw new Error(`Could not read saved data (${(err && err.message) || err})`);
-    }
-    current = etag ? await readAt(kp) : await readSealed(name);
+    const found = await readVersion(kp);
+    const etag = found ? found.etag : null;
+    const current = found ? found.data : await readSealed(name);
+    // (readSealed above may have just moved a legacy file under the data
+    // key; then this pass's create-only write loses and the next pass reads
+    // the moved copy with its version.)
     const next = await mutate(current ? JSON.parse(JSON.stringify(current)) : null);
     if (next === undefined) return current;
     try {
@@ -103,7 +131,10 @@ export async function updateSealed(name, mutate, { tries = 4 } = {}) {
       return next;
     } catch (err) {
       const raced = err instanceof BlobPreconditionFailedError || (!etag && /exist/i.test(String((err && err.message) || '')));
-      if (!raced || i === tries - 1) throw err;
+      if (!raced || i === tries - 1) {
+        if (raced) { const e = new Error('Saved data changed at the same moment, several times over. Nothing was saved; try again.'); e.conflict = true; throw e; }
+        throw err;
+      }
       await new Promise((r) => setTimeout(r, 10 + Math.floor(Math.random() * 40)));
     }
   }

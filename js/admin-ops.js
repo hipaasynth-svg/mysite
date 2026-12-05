@@ -166,6 +166,11 @@
 
   // ------------------------------------------------------------ state
   var vault = null;
+  // The last copy the server confirmed (loaded or saved): the common base for
+  // merging this page's edits onto another device's (js/vault-merge.js).
+  var base = null;
+  var merges = 0;
+  function clone(v) { return v ? JSON.parse(JSON.stringify(v)) : null; }
   var lastChecks = [];
   var statusAlerts = [];
   var vaultAlerts = [];
@@ -184,6 +189,7 @@
         statusAlerts = (d.alerts || []).filter(function (a) { return a.section === 'status' || a.section === 'store'; });
         vaultAlerts = (d.alerts || []).filter(function (a) { return a.section !== 'status' && a.section !== 'store'; });
         vault = d.vault || null;
+        base = clone(vault);
         totals = d.totals || null;
         checkedAt = d.checkedAt || '';
         if (d.vaultError) TYPES.forEach(function (t) { t.summaryEl.textContent = d.vaultError; });
@@ -208,12 +214,39 @@
     saveTimer = setTimeout(function () {
       if (inFlight) { again = true; return; }
       inFlight = true;
-      fetch('/api/studio', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ action: 'vault-save', vault: vault }) })
+      var sent = clone(vault);
+      fetch('/api/studio', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ action: 'vault-save', vault: sent }) })
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
         .then(function (res) {
-          if (res.status === 409) { stale = true; throw new Error((res.d.error || 'Changed on another device.') + ' (Reload the page.)'); }
+          if (res.status === 409) {
+            // Another device saved first. Merge this page's edits onto its
+            // copy (nothing typed here is dropped) and save again; after a
+            // few merges in a row, stop and ask for a reload instead of looping.
+            if (res.d.current && window.VaultMerge && merges < 3) {
+              merges += 1;
+              var m = window.VaultMerge.merge(base, vault, res.d.current);
+              vault = m.vault;
+              base = clone(res.d.current);
+              again = true;
+              saveState = m.bothChanged.length
+                ? 'Merged with changes from another device. ' + m.bothChanged.length + ' record' + (m.bothChanged.length === 1 ? ' was' : 's were') + ' edited on both; this device’s version was kept. Saving…'
+                : 'Merged with changes from another device. Saving…';
+              renderAll();
+              renderSaveState();
+              return;
+            }
+            stale = true;
+            throw new Error((res.d.error || 'Changed on another device.') + ' Copy anything you typed, then reload the page.');
+          }
           if (!res.ok) throw new Error([res.d.error, res.d.detail].filter(Boolean).join(': '));
-          if (res.d.vault && res.d.vault.updatedAt) vault.updatedAt = res.d.vault.updatedAt;
+          merges = 0;
+          if (res.d.vault) {
+            vault.updatedAt = res.d.vault.updatedAt;
+            vault.rev = res.d.vault.rev;
+            base = clone(sent);
+            base.updatedAt = res.d.vault.updatedAt;
+            base.rev = res.d.vault.rev;
+          }
           notify('saved');
           totals = res.d.totals || totals;
           vaultAlerts = (res.d.alerts || []).filter(function (a) { return a.section !== 'status' && a.section !== 'store'; });

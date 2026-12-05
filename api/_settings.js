@@ -9,7 +9,7 @@
 // Secrets saved on the screen are never sent back to the browser; the screen
 // only shows that one is set and its last 4 characters.
 import { siteInfo } from './_config.js';
-import { readSealed, writeSealed } from './_sealed.js';
+import { readSealed, updateSealed } from './_sealed.js';
 
 const SITE = siteInfo().url;
 const EMAIL_EXAMPLE = siteInfo().email || 'you@yourdomain.com';
@@ -167,6 +167,24 @@ export async function settingsView() {
   }));
 }
 
+// Apply a change to the stored settings atomically (updateSealed): only the
+// keys in `patch.set` / `patch.del` change, on top of whatever is stored at
+// that moment, so two saves at once (a card, a webhook secret, the digest
+// time) can't erase each other. Nothing with an outside effect happens in
+// here: updateSealed may run it more than once if it loses a race.
+async function applyPatch({ set = {}, del = [] }) {
+  const values = await updateSealed('settings', (cur) => {
+    const next = { ...(cur || {}) };
+    del.forEach((k) => { delete next[k]; });
+    Object.assign(next, set);
+    return next;
+  });
+  cache = { at: Date.now(), values };
+  return values;
+}
+
+export function forgetSettingsCache() { cache = { at: 0, values: null }; }
+
 /**
  * Save the blanks of one card. A secret left blank keeps what's saved;
  * `clear: [KEY]` removes one. Fields set in Vercel can't be changed here.
@@ -175,24 +193,27 @@ export async function saveSettings(id, input, clear = []) {
   const card = CONNECTIONS.find((c) => c.id === id);
   if (!card) throw new Error('Unknown connection');
   const values = { ...(await savedForWrite()) };
+  const set = {};
+  const del = [];
   const errors = [];
   card.fields.forEach((f) => {
     if ((process.env[f.key] || '').trim()) return; // set in Vercel: that wins
     if (f.transient || f.readOnly) return;
-    if (clear.includes(f.key)) { delete values[f.key]; return; }
+    if (clear.includes(f.key)) { del.push(f.key); return; }
     const raw = input && typeof input[f.key] === 'string' ? input[f.key].trim().slice(0, 4000) : undefined;
     if (raw === undefined) return;
-    if (!raw) { if (!f.secret) delete values[f.key]; return; }
+    if (!raw) { if (!f.secret) del.push(f.key); return; }
     if (/[\r\n]/.test(raw)) { errors.push(`${f.label}: one line only`); return; }
     if (f.pattern && !new RegExp(f.pattern).test(raw)) { errors.push(`${f.label} doesn’t look right (expected ${f.placeholder})`); return; }
     if (f.type === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) { errors.push(`${f.label} isn’t an email address`); return; }
     if (f.options && !f.options.some((o) => o[0] === raw)) { errors.push(`${f.label}: pick one of the options`); return; }
-    values[f.key] = raw;
+    set[f.key] = raw;
   });
-  // Zoho's one-time code becomes a lasting refresh token now, while it's valid.
+  // Zoho's one-time code becomes a lasting refresh token now, while it's
+  // valid. Exchanged exactly once, BEFORE the (retryable) write.
   const code = input && typeof input.ZOHO_CAMPAIGNS_GRANT_CODE === 'string' ? input.ZOHO_CAMPAIGNS_GRANT_CODE.trim() : '';
   if (id === 'list' && code && !errors.length) {
-    const pick = (k) => (process.env[k] || '').trim() || values[k] || '';
+    const pick = (k) => (process.env[k] || '').trim() || set[k] || values[k] || '';
     const params = new URLSearchParams({
       grant_type: 'authorization_code', code,
       client_id: pick('ZOHO_CAMPAIGNS_CLIENT_ID'), client_secret: pick('ZOHO_CAMPAIGNS_CLIENT_SECRET'),
@@ -200,27 +221,40 @@ export async function saveSettings(id, input, clear = []) {
     const r = await fetch(`https://accounts.zoho.${pick('ZOHO_DC') || 'com'}/oauth/v2/token?${params}`, { method: 'POST' });
     const d = await r.json().catch(() => ({}));
     if (!d.refresh_token) errors.push(`Zoho didn’t accept the one-time code (${d.error || r.status}). Codes last 10 minutes and work once: make a new one and try again`);
-    else values.ZOHO_CAMPAIGNS_REFRESH_TOKEN = d.refresh_token;
+    else set.ZOHO_CAMPAIGNS_REFRESH_TOKEN = d.refresh_token;
   }
   if (errors.length) { const e = new Error(errors.join('. ')); e.userFacing = true; throw e; }
-  await writeSealed('settings', values);
-  cache = { at: Date.now(), values };
+  await applyPatch({ set, del });
   return settingsView();
 }
 
 /** Save one setting the site obtained itself (e.g. a webhook secret Stripe returned). */
 export async function saveSettingValue(name, value) {
   if (!FIELDS.has(name)) throw new Error('Unknown setting');
-  const values = { ...(await savedForWrite()), [name]: String(value) };
-  await writeSealed('settings', values);
+  await applyPatch({ set: { [name]: String(value) } });
+}
+
+/**
+ * Change one remembered value from its CURRENT stored value, atomically:
+ * fn(current) returns the new value. For values built up from parts (the
+ * setup ticks), so two changes at once can't erase each other.
+ */
+export async function updateInternal(name, fn) {
+  const key = `_${name}`;
+  let next;
+  const set = {};
+  const values = await updateSealed('settings', (cur) => {
+    next = fn(cur ? cur[key] : undefined);
+    set[key] = next;
+    return { ...(cur || {}), [key]: next };
+  });
   cache = { at: Date.now(), values };
+  return next;
 }
 
 /** Record something small the site needs to remember (e.g. last digest time). */
 export async function setInternal(name, value) {
-  const values = { ...(await savedForWrite()), [`_${name}`]: value };
-  await writeSealed('settings', values);
-  cache = { at: Date.now(), values };
+  await applyPatch({ set: { [`_${name}`]: value } });
 }
 export async function getInternal(name) { return (await saved())[`_${name}`]; }
 

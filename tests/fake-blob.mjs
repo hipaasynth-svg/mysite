@@ -6,12 +6,28 @@ export class BlobNotFoundError extends BlobError { constructor() { super('The re
 export class BlobPreconditionFailedError extends BlobError { constructor() { super('Precondition failed: ETag mismatch.'); } }
 
 const HOST = 'https://fake-blob.test/';
-export const store = new Map(); // path -> { body: Buffer, etag }
+export const store = new Map(); // path -> { body: Buffer, etag, prev }
 let etagN = 0;
-// Test switches: make the next N heads fail with a non-404 error, or the next
-// N conditional puts lose a race.
-export const faults = { headErrors: 0, putConflicts: 0 };
-export function reset() { store.clear(); faults.headErrors = 0; faults.putConflicts = 0; }
+// Test switches: make the next N heads fail with a non-404 error, the next N
+// conditional puts lose a race, or the next N reads of a blob's URL be served
+// the PREVIOUS version (with its own ETag header), the way the real store's
+// CDN can serve a copy up to cacheControlMaxAge old.
+export const faults = { headErrors: 0, putConflicts: 0, staleReads: 0 };
+// Deterministic races: `hooks.beforePut` (async, may await a barrier) runs at
+// the start of every put, before the store is checked, so a test can line up
+// two writers that both read the same version.
+export const hooks = { beforePut: null };
+export const ops = { put: 0 }; // writes, for tests that count billed operations
+export function reset() {
+  store.clear(); faults.headErrors = 0; faults.putConflicts = 0; faults.staleReads = 0; hooks.beforePut = null; ops.put = 0;
+}
+
+/** A barrier for `n` parties: each `await b.wait()` resolves once all n arrive. */
+export function barrier(n) {
+  let arrived = 0; let open;
+  const gate = new Promise((r) => { open = r; });
+  return { wait: () => { arrived += 1; if (arrived >= n) open(); return gate; } };
+}
 
 export async function head(path) {
   if (faults.headErrors > 0) { faults.headErrors -= 1; throw new BlobError('Service unavailable'); }
@@ -20,6 +36,8 @@ export async function head(path) {
   return { url: HOST + path, pathname: path, etag: b.etag, size: b.body.length, downloadUrl: HOST + path + '?download=1', uploadedAt: b.at };
 }
 export async function put(path, body, opts = {}) {
+  ops.put += 1;
+  if (hooks.beforePut) await hooks.beforePut(path, opts);
   const cur = store.get(path);
   // Like the real store: allowOverwrite false refuses a path that exists.
   if (opts.allowOverwrite === false && cur) throw new BlobError('This blob already exists, use `allowOverwrite: true` if you want to overwrite it.');
@@ -29,7 +47,7 @@ export async function put(path, body, opts = {}) {
   }
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : String(body));
   etagN += 1;
-  store.set(path, { body: buf, etag: `"e${etagN}"`, at: opts.uploadedAt || new Date() });
+  store.set(path, { body: buf, etag: `"e${etagN}"`, at: opts.uploadedAt || new Date(), prev: cur ? { body: cur.body, etag: cur.etag } : null });
   return { url: HOST + path, pathname: path, downloadUrl: HOST + path + '?download=1' };
 }
 const info = (path) => ({ url: HOST + path, pathname: path, downloadUrl: HOST + path + '?download=1', uploadedAt: store.get(path).at, size: store.get(path).body.length });
@@ -55,7 +73,12 @@ globalThis.fetch = async (url, init) => {
   if (u.startsWith(HOST)) {
     const path = decodeURIComponent(u.slice(HOST.length).split('?')[0]);
     const b = store.get(path);
-    return b ? new Response(b.body, { status: 200 }) : new Response('not found', { status: 404 });
+    if (!b) return new Response('not found', { status: 404 });
+    if (faults.staleReads > 0 && b.prev) {
+      faults.staleReads -= 1;
+      return new Response(b.prev.body, { status: 200, headers: { etag: b.prev.etag } });
+    }
+    return new Response(b.body, { status: 200, headers: { etag: b.etag } });
   }
   if (globalThis.__testFetch) return globalThis.__testFetch(url, init);
   throw new Error(`Tests don't reach the network: ${u}`);
