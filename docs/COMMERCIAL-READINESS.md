@@ -273,7 +273,7 @@ guarding test. Tests: `review-pr1`, `vault-merge`, `review-pr2`,
 | PR 3 (before review) | 206 pass, 0 fail |
 | After review fixes: PR 1 / PR 2 / PR 3 | 177 / 214 / 242 pass, 0 fail (PR 3: 3 consecutive full runs) |
 | PR 4 / PR 5 / PR 6 | 255 / 267 / 269 pass, 0 fail (`npm run check`, PR 6 twice) |
-| After the second review: PR 1 / 2 / 3 / 4 / 5 / 6 | 181 / 222 / 251 / 274 / 295 / 298 pass, 0 fail (PR 6: clean `npm ci`, two runs) |
+| After the second review: PR 1 / 2 / 3 / 4 / 5 / 6 | 181 / 222 / 252 / 274 / 293 / 298 pass, 0 fail (PR 6: clean `npm ci`, two runs) |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
