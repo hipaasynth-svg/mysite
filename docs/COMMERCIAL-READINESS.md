@@ -93,19 +93,20 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | G4 | Gift-sold email sent twice when webhook and success page race | Low | metadata flag after send | lease (PR 2) | "a gift sale is announced once…" |
 | C1 | Daily job callable by anyone with a `vercel-cron` user agent when `CRON_SECRET` unset | High | user-agent fallback | `CRON_SECRET` required; setup + alerts say so (PR 2) | existing cron-secret test |
 | F1 | Two simultaneous print-order attempts could both pass the "already placed?" checks | Medium | no lease (Printful `external_id` was a second guard) | lease around placement (PR 2) | "only one of two racing requests…" (mock only) |
+| A1 | Every wrong sign-in wrote a billed storage operation anyone could trigger | High | per-failure conditional write | in-memory counting; only a pause start is written, throttled (PR 3) | `security-hardening` "a bot hammering sign-in…" |
+| A2 | Password compare didn't trim: a pasted space/newline locked the owner out | Medium | exact compare | trimmed both sides (PR 3) | "a stray space…" |
+| A3 | Same error for a wrong password and a missing/wrong two-step code | Medium | one message | distinct messages; empty code not counted (PR 3) | "sign-in says whether…" |
+| A4 | A deliberate site-wide pause locked the owner out | Medium | pause applied to everyone | known owner addresses (30 days) exempt from the site pause only (PR 3) | "a deliberate site-wide pause…" |
+| A7 | No request-body limits below Vercel's 4.5 MB | Medium | none | per-route limits, 413 (PR 3) | "oversized requests are refused…" |
+| A8 | Recovery codes single-use under concurrency | (verified, no defect) | updateSealed already removes the hash atomically | test added (PR 3) | "a recovery code used twice at the same moment…" |
 | Q1 | My own first draft of the claims kept a stale "won" flag across retried mutations (both racers "won") | High (caught pre-merge) | flag not reset per run | reset on every run, 4 places (PR 2) | deterministic race tests |
 
 ### Verified, open
 
 | ID | Finding | Sev. | Planned |
 |---|---|---|---|
-| A1 | Every wrong sign-in writes a Blob operation anyone can trigger (cost amplification; on the Hobby plan, enough writes block the store and take the whole site down) | High | PR 3 (count in memory, write only when a pause starts; fix proven in codycarlson.art PR 76) |
-| A2 | Password compare doesn't trim: a stray space or newline pasted into Vercel locks the owner out | Medium | PR 3 (codycarlson.art PR 74) |
-| A3 | Identical error for a wrong password and a missing or wrong two-step code: real owners lock themselves out | Medium | PR 3 (codycarlson.art PR 74) |
-| A4 | Site-wide lockout can be triggered deliberately to lock the owner out | Medium | PR 3 |
 | A5 | Encryption falls back to the admin password when `STUDIO_DATA_KEY` is unset; no rotation procedure | High | PR 3 (require a dedicated key for new installs; migration + rotation doc) |
 | A6 | Content-Security-Policy is `frame-ancestors` only | Medium | PR 3 (report-only first) |
-| A7 | No explicit request-body size limits on JSON endpoints | Medium | PR 3 |
 | D1 | Paid downloads: count read-modify-written in Stripe metadata, failures swallowed, buyer redirected to a reusable public Blob URL | High | PR 4 |
 | D2 | High-resolution masters and receipts live in public storage at random paths (obscurity, not access control) | High | PR 4 (needs a storage decision: see "Decisions needed") |
 | E1 | Previews share storage with production except the manifest and sealed files; previews could send production email or create Printful orders | High | PR 4 |
@@ -139,6 +140,7 @@ accessibility checks. Until audited, these are unknown, not "fine".
 | Baseline 9e1118d | 147 pass, 0 fail |
 | PR 1 | 166 pass, 0 fail |
 | PR 2 | 187 pass, 0 fail |
+| PR 3 (so far) | 195 pass, 0 fail |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -175,7 +177,7 @@ Printful token, email, AI key. Full list and costs: PR 5.
 - [x] Installations can't act on each other's payments (PR 2, pending merge)
 - [ ] Preview environments can't cause production side effects (PR 4)
 - [ ] Private records and purchased files protected (PR 4)
-- [ ] Authentication hardening A1–A7 (PR 3)
+- [ ] Authentication hardening: A1–A4, A7 done (PR 3); A5 encryption key, A6 CSP open
 - [ ] Backup and restore demonstrated on a disposable installation (PR 5)
 - [ ] Fresh installation tested end to end in Stripe test mode (PR 5)
 - [ ] Financial accuracy audit (PR 5/6)

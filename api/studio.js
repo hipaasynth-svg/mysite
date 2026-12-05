@@ -19,6 +19,7 @@
 //     gets real numbers before it goes in js/config.js. It also answers to
 //     the narrow price key (ADMIN_API_TOKEN), which can only look prices up
 //     here, never change anything.
+import { refuseLarge, LIMITS } from './_limits.js';
 import Stripe from 'stripe';
 import crypto from 'node:crypto';
 import { hasPriceToken, whoIs, matchesAdminPassword } from './_auth.js';
@@ -52,6 +53,7 @@ function isCron(req) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, LIMITS.records)) return;
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET' && req.query && req.query.digest) {
     if (!isCron(req)) {

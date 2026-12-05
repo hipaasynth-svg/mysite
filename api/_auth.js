@@ -19,14 +19,17 @@ import { sessionEpoch } from './_twofactor.js';
  * Every route that lets someone in goes through here, so the lockout
  * (api/_lockout.js) covers them all.
  */
-export async function whoIs(req) {
+// { count: false }: don't count a bad credential as a guess (the public
+// gallery, which just falls back to the public view; counting there would let
+// anyone run up sign-in bookkeeping with made-up headers).
+export async function whoIs(req, { count = true } = {}) {
   const h = req.headers || {};
   const token = h['x-admin-session'];
   if (typeof token === 'string' && token) {
     if (await lockedFor(req)) return null;
     const s = readSession(token);
     if (!s.ok) {
-      if (s.forged) await recordFailure(req); // a made-up token is a guess
+      if (s.forged && count) await recordFailure(req); // a made-up token is a guess
       return null;
     }
     // Only a full owner session; an 'enroll' session can only set up
@@ -42,7 +45,7 @@ export async function whoIs(req) {
   if (await lockedFor(req)) return null;
   const helper = await helperForKey(provided);
   if (helper) { await clearFailures(req); return helper; }
-  await recordFailure(req);
+  if (count) await recordFailure(req);
   return null;
 }
 
@@ -65,9 +68,11 @@ export async function isOwner(req) {
 
 /** Compare a typed password with ADMIN_PASSWORD in constant time. */
 export function matchesAdminPassword(provided) {
-  const expected = process.env.ADMIN_PASSWORD;
+  // Trimmed on both sides: a space or line break pasted into Vercel, or
+  // added by a phone keyboard, must not make the right password fail.
+  const expected = String(process.env.ADMIN_PASSWORD || '').trim();
   if (!expected || typeof provided !== 'string') return false; // fail closed
-  const a = crypto.createHash('sha256').update(provided).digest();
+  const a = crypto.createHash('sha256').update(provided.trim()).digest();
   const b = crypto.createHash('sha256').update(expected).digest();
   return crypto.timingSafeEqual(a, b);
 }

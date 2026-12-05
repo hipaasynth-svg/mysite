@@ -12,6 +12,7 @@
 // Subscriber emails are personal data, so they are never written to the
 // site's public Blob store. Sending is done by api/_email.js (Zoho Mail, or
 // FormSubmit until Zoho is set up).
+import { refuseLarge, LIMITS as SIZE_LIMITS } from './_limits.js';
 import { sendToStudio, addToList } from './_email.js';
 import { allow } from './_ratelimit.js';
 import { siteInfo } from './_config.js';
@@ -27,6 +28,7 @@ const EMAIL_RE = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, SIZE_LIMITS.small)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

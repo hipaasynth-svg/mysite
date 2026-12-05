@@ -9,6 +9,7 @@
 // `price` of the listed pieces (paintings or sculptures), and writes it back.
 // Nothing else in the manifest is touched. `dryRun: true` reports the change
 // without saving.
+import { refuseLarge, LIMITS } from './_limits.js';
 import { claimSale, releaseManualSale } from './_claims.js';
 import { isOwner, hasPriceToken, whoIs } from './_auth.js';
 import { limitHelperSave, logHelper } from './_helpers.js';
@@ -84,6 +85,7 @@ async function setPrices(req, res, body) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, LIMITS.listings)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

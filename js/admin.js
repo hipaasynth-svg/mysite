@@ -1381,7 +1381,11 @@
       store.clear();
       try {
         const { res, data } = await verify({ password, code });
-        if (!res.ok) { status.textContent = data.error || 'That password or code isn’t right.'; return; }
+        if (!res.ok) {
+          status.textContent = data.error || 'That password or code isn’t right.';
+          if (data.needCode) document.getElementById('gate-code').focus();
+          return;
+        }
         if (data.role === 'helper') store.set(HELPER_KEY, password);
         else if (data.token) store.set(SESSION_KEY, data.token);
         status.textContent = '';

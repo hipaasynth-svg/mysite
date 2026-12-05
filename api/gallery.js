@@ -13,7 +13,7 @@ export default async function handler(req, res) {
   // a cache-busting query plus its password, and gets the exact latest copy
   // (which costs a Blob operation, so only the signed-in admin can ask).
   const h = req.headers || {};
-  const fresh = Boolean((h['x-admin-session'] || h['x-admin-password']) && await whoIs(req));
+  const fresh = Boolean((h['x-admin-session'] || h['x-admin-password']) && await whoIs(req, { count: false }));
   res.setHeader('Cache-Control', fresh ? 'private, no-store' : 'public, s-maxage=15, stale-while-revalidate=120');
   let manifest;
   if (fresh) {

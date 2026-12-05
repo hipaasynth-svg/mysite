@@ -1,0 +1,96 @@
+// Authentication hardening (commercial-readiness PR 3).
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+process.env.ADMIN_PASSWORD = 'correct-horse-battery-staple';
+process.env.STUDIO_DATA_KEY = 'k'.repeat(48);
+const PW = process.env.ADMIN_PASSWORD;
+const blob = await import('./fake-blob.mjs');
+const L = await import('../api/_lockout.js');
+const T = await import('../api/_twofactor.js');
+const H = await import('../api/_helpers.js');
+const { codeFor, windowOf } = await import('../api/_totp.js');
+const { call } = await import('./helpers.mjs');
+const { default: verify } = await import('../api/verify.js');
+const { default: gallery } = await import('../api/gallery.js');
+
+let mail = [];
+beforeEach(() => {
+  blob.reset(); L.forgetLockoutCache(); T.forgetTwoFactorCache(); H.forgetHelperCache(); mail = [];
+  delete process.env.RESET_2FA;
+  globalThis.__testFetch = async (url, init) => { mail.push(JSON.parse(String((init && init.body) || '{}'))); return new Response('{}', { status: 200 }); };
+});
+const signIn = (password, code, ip = '203.0.113.5') => call(verify, { body: { password, code }, headers: { 'x-forwarded-for': ip, 'x-admin-password': undefined } });
+
+async function enrol(ip = '203.0.113.5') {
+  const first = await signIn(PW, '', ip);
+  const h = { 'x-forwarded-for': ip, 'x-admin-session': first.body.token };
+  const start = await call(verify, { body: { action: 'enroll-start' }, headers: h });
+  const emailed = mail.find((m) => m.Setup_code);
+  const done = await call(verify, { body: { action: 'enroll-finish', setupCode: emailed.Setup_code, code: codeFor(start.body.secret, windowOf()) }, headers: h });
+  assert.equal(done.code, 200, JSON.stringify(done.body));
+  return { secret: start.body.secret, recovery: done.body.recoveryCodes };
+}
+
+test('sign-in says whether the password or the code failed; an empty code is not a guess', async () => {
+  await enrol('203.0.113.6');
+  assert.match((await signIn('not-the-password-at-all', '', '203.0.113.6')).body.error, /password isn’t right/);
+  const noCode = await signIn(PW, '', '203.0.113.6');
+  assert.equal(noCode.body.needCode, true);
+  assert.match(noCode.body.error, /Password accepted\. Now type/);
+  assert.match((await signIn(PW, '000000', '203.0.113.6')).body.error, /that code didn’t match/);
+  for (let i = 0; i < 6; i++) await signIn(PW, '', '203.0.113.6');
+  assert.notEqual((await signIn(PW, '', '203.0.113.6')).code, 429);
+});
+
+test('a stray space or line break around the password doesn’t lock the owner out', async () => {
+  process.env.ADMIN_PASSWORD = `${PW}\n`;
+  try {
+    const r = await signIn(` ${PW} `, '');
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+  } finally { process.env.ADMIN_PASSWORD = PW; }
+});
+
+test('a recovery code used twice at the same moment works only once', async () => {
+  const { recovery } = await enrol();
+  const b = blob.barrier(2);
+  let seen = 0;
+  blob.hooks.beforePut = async () => { if (seen < 2) { seen += 1; await b.wait(); } };
+  const [a, c] = await Promise.all([signIn(PW, recovery[0], '198.51.100.1'), signIn(PW, recovery[0], '198.51.100.2')]);
+  assert.deepEqual([a.code, c.code].sort(), [200, 401], 'one in, one refused');
+  blob.hooks.beforePut = null;
+  assert.equal((await signIn(PW, recovery[0], '198.51.100.3')).code, 401, 'and never again');
+});
+
+test('a bot hammering sign-in barely touches storage, and fake gallery headers cost nothing', async () => {
+  const before = blob.ops.put;
+  for (let a = 0; a < 200; a++) {
+    for (let i = 0; i < 5; i++) await signIn(`wrong-${a}-${i}-xxxxxxxxxxxx`, '', `198.18.${Math.floor(a / 250)}.${a % 250}`);
+  }
+  assert.ok(blob.ops.put - before <= 5, `${blob.ops.put - before} storage writes for 1,000 wrong tries`);
+  L.forgetLockoutCache(); blob.reset();
+  const g0 = blob.ops.put;
+  for (let i = 0; i < 50; i++) await call(gallery, { method: 'GET', headers: { 'x-forwarded-for': '203.0.113.77', 'x-admin-session': `s1.${'a'.repeat(20)}.${'b'.repeat(43)}`, 'x-admin-password': undefined } });
+  assert.equal(blob.ops.put - g0, 0);
+  assert.equal((await signIn(PW, '', '203.0.113.77')).code, 200, 'and that address is not locked out');
+});
+
+test('a deliberate site-wide pause can’t lock the owner out of an address they use', async () => {
+  const { secret } = await enrol('192.0.2.10'); // the owner's own address, now known
+  for (let i = 0; i < 60; i++) await signIn(`attack-${i}-xxxxxxxxxxxx`, '', `198.18.1.${i}`);
+  assert.equal((await signIn(PW, '', '192.0.2.99')).code, 429, 'a new address is held by the site pause');
+  const owner = await signIn(PW, codeFor(secret, windowOf() + 1), '192.0.2.10');
+  assert.equal(owner.code, 200, 'the owner, at a known address, with password and code, gets in');
+  assert.equal((await signIn('wrong-password-xxxxxxxx', '', '192.0.2.10')).code, 401, 'a known address still needs the password');
+});
+
+test('the client address is Vercel’s, preferring x-vercel-forwarded-for', () => {
+  assert.equal(L.ipOf({ headers: { 'x-vercel-forwarded-for': '1.1.1.1', 'x-forwarded-for': '2.2.2.2' } }), '1.1.1.1');
+  assert.equal(L.ipOf({ headers: { 'x-forwarded-for': '2.2.2.2, 3.3.3.3' } }), '2.2.2.2');
+});
+
+test('oversized requests are refused before any work is done', async () => {
+  const big = 'x'.repeat(20 * 1024);
+  const r = await call(verify, { body: { password: big }, headers: { 'x-forwarded-for': '203.0.113.50', 'x-admin-password': undefined } });
+  assert.equal(r.code, 413);
+  assert.equal(blob.ops.put, 0, 'nothing was stored or counted');
+});

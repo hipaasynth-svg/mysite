@@ -19,6 +19,7 @@
 // refunded or disputed). The session id is long and unguessable, so the link
 // itself is the buyer's key. It's one route rather than a new one because
 // Vercel's Hobby plan caps the project at 12 serverless functions.
+import { refuseLarge, LIMITS } from './_limits.js';
 import crypto from 'node:crypto';
 import { trustedOrigin } from './_origin.js';
 import { installTags, envName, ownership, isOurs } from './_install.js';
@@ -47,6 +48,7 @@ function priceToCents(str) {
 }
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, LIMITS.small)) return;
   if (req.method === 'GET' && req.query && req.query.download) {
     await deliverDownload(req, res);
     return;

@@ -56,3 +56,17 @@ Every change that affects an installation is listed here. The version is in
 - Daily job: CRON_SECRET is required (the user-agent fallback is gone); it
   now also runs a reconciliation sweep of the last 3 days of checkouts; the
   morning email is claimed atomically.
+
+### Security hardening (PR 3, in progress)
+- Sign-in says whether the password or the two-step code failed; an empty
+  code box isn't counted as a wrong try; the password comparison ignores a
+  stray space or line break pasted into Vercel.
+- Wrong sign-in tries are counted in memory; only the start of a pause is
+  written to storage (throttled), so a bot can't run up storage operations.
+  Fake admin headers on the public gallery aren't counted.
+- A deliberate site-wide pause no longer locks the owner out: an address the
+  owner fully signed in from in the last 30 days isn't held by it (it still
+  needs the password and code, and its own per-address limit still applies).
+- The client address prefers x-vercel-forwarded-for (set by Vercel).
+- Request-size limits per route (16 KB sign-in/forms/checkout/gifts, 2 MB
+  listings, 4 MB records), answered 413 before any work.

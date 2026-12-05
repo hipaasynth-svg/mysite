@@ -15,8 +15,9 @@
 // Every wrong password, two-step code, recovery code or setup code counts
 // toward the lockout (api/_lockout.js). The answer never says which part was
 // wrong.
+import { refuseLarge, LIMITS } from './_limits.js';
 import { whoIs, enrolmentSession, matchesAdminPassword, passwordTooShort, MIN_PASSWORD_LENGTH } from './_auth.js';
-import { lockedFor, recordFailure, clearFailures, ipOf } from './_lockout.js';
+import { lockedFor, recordFailure, clearFailures, ipOf, rememberOwnerAddress } from './_lockout.js';
 import { logHelper, helperForKey, looksLikeHelperKey } from './_helpers.js';
 import { issueSession } from './_session.js';
 import { readState, isEnrolled, checkSecondStep, startEnrolment, finishEnrolment, signOutEverywhere } from './_twofactor.js';
@@ -24,6 +25,12 @@ import { sendToStudio } from './_email.js';
 import { siteInfo } from './_config.js';
 
 const WRONG = 'That password or code isn’t right.';
+// Sign-in says which part failed. Every wrong password still counts toward
+// the lockout, so knowing the password was right only helps someone who
+// already has it, and the app code still stands in their way.
+const WRONG_PASSWORD = 'That password isn’t right. It must match ADMIN_PASSWORD in Vercel exactly (capitals count). Pasting it is safest.';
+const NEED_CODE = 'Password accepted. Now type the 6-digit code from your authenticator app (or a recovery code), and press Enter again.';
+const WRONG_CODE = 'Password accepted, but that code didn’t match. Type the newest 6-digit code from your authenticator app.';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 
 async function tellOwner(subject, what, req) {
@@ -41,6 +48,7 @@ const maskEmail = (e) => {
 };
 
 export default async function handler(req, res) {
+  if (req.method === 'POST' && refuseLarge(req, res, LIMITS.small)) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -104,6 +112,7 @@ export default async function handler(req, res) {
       return;
     }
     await clearFailures(req);
+    await rememberOwnerAddress(req);
     await tellOwner('Two-step sign-in is now on for your site', 'Two-step sign-in was turned on. From now on, signing in needs your password and a code from your authenticator app.', req);
     const s = issueSession('owner');
     res.status(200).json({ ok: true, role: 'owner', token: s.token, recoveryCodes: r.recoveryCodes });
@@ -134,7 +143,7 @@ export default async function handler(req, res) {
   }
   if (!matchesAdminPassword(password)) {
     await recordFailure(req);
-    res.status(401).json({ ok: false, error: WRONG });
+    res.status(401).json({ ok: false, error: WRONG_PASSWORD });
     return;
   }
 
@@ -146,13 +155,20 @@ export default async function handler(req, res) {
     return;
   }
 
-  const step = await checkSecondStep(str(body.code, 40));
+  const code = str(body.code, 40).trim();
+  if (!code) {
+    // Not a guess: the right password with the code box left empty.
+    res.status(401).json({ ok: false, needCode: true, error: NEED_CODE });
+    return;
+  }
+  const step = await checkSecondStep(code);
   if (!step.ok) {
     await recordFailure(req);
-    res.status(401).json({ ok: false, needCode: true, error: WRONG });
+    res.status(401).json({ ok: false, needCode: true, error: WRONG_CODE });
     return;
   }
   await clearFailures(req);
+  await rememberOwnerAddress(req);
   if (step.via === 'recovery') {
     await tellOwner('A recovery code was used to sign in', `Someone signed in to your site with one of your recovery codes. ${step.left} left. If you've lost your phone, set up the app again from the Setup screen.`, req);
   }
