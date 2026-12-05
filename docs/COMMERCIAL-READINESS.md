@@ -118,9 +118,9 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | D1 | Paid downloads: count read-modify-written in Stripe metadata, failures swallowed, buyer redirected to a reusable public Blob URL | High | **Fixed in PR 4**: a use is taken in one conditional write before any file is given (storage failure → 503, nothing given); older Stripe counts carry over; with a private store the buyer gets a 5-minute signed link (no copy). Tests: "ten clicks at the same moment hand out the file exactly five times", "a buyer gets a signed link that expires within minutes" |
 | D2 | High-resolution masters live in public storage at random paths (obscurity, not access control) | High | **Fixed in PR 4 when a private store is connected** (owner decision 2026-12-05: private storage, after a price check). New scans upload privately; existing ones move a few per day, each copy compared byte for byte (SHA-256) before the public one is deleted; a scan is never pruned unless its replacement is confirmed. Without a private store: unchanged, with a plain-language admin warning. Not covered: the print file sent to Printful stays at an unguessable public URL (Printful fetches by URL). Receipts were already encrypted. **Not verified against a real private store** (unreachable from here): the signed-link calls follow `@vercel/blob` 2.9.0's types and docs |
 | E1 | Previews could take live payments, send notices or create Printful orders | High | **Fixed in PR 4**: on a preview, a live Stripe key reads as unset (test keys work), no Printful order or print file is made, nobody is added to the mailing list, and every notice is marked [Preview]. Notices go only to the studio inbox, never to customers. Tests: tests/pr4-isolation.test.mjs (all fail on the old code) |
-| B1 | No authenticated export or backup/restore of business records | High | PR 5 |
-| I1 | Fresh installation not yet verified end to end in a disposable environment | High | PR 5 |
-| M1 | Financial reports: estimated fees vs actual, gift liability vs revenue, time zones, pagination past current limits | Medium | PR 5/6 (audit not yet complete) |
+| B1 | No authenticated export or backup/restore of business records | High | **Fixed in PR 5**: owner-only backup (every encrypted record file as stored + listings, SHA-256 per file) and create-only restore (never overwrites; safe to repeat; damaged files refused; key mismatch reported). Demonstrated on a disposable install in `tests/pr5-backup.test.mjs` (fill → back up → wipe → restore → every record checked). Not included: photo/scan files (listed with counts and sizes). Limit: one file per request, max 2.8 MB (the records file is ~2.5 MB at the 10,000-expense limit). Not run on a real Vercel project from here |
+| I1 | Fresh installation not yet verified end to end in a disposable environment | High | **Covered in PR 5 in-process**: `tests/pr5-fresh-install.test.mjs` runs empty storage → first sign-in → two-step setup → first listing → Stripe test-mode checkout → webhook → Sold → daily job (and its refusal without CRON_SECRET) → backup, through the real handlers with the fakes. **Still owed:** the same on a real new Vercel project in Stripe test mode (needs the owner's accounts; no spending). docs/INSTALL.md: every setting, costs, first-run checklist, upgrade and rollback |
+| M1 | Financial reports | Medium | **PR 5**: fixed — sales from another installation on a shared Stripe account were counted as income (only the legacy `orderType` marker was excluded; now `ownership()`); the year was cut at a fixed Central offset (now the owner's `TIME_ZONE`, DST-aware). Tests: `tests/pr5-finance.test.mjs` (the ownership test fails on the old rule). **Documented, not changed (owner/accountant decisions):** gift-certificate sales are counted as income when sold (cash basis), not as a liability until redeemed; dispute amounts and the bank's dispute fee are not subtracted (shown flagged "disputed"); a year with more than 2,000 checkouts is truncated and says so; fees are Stripe's actual fees, and unknown (blank) until the charge settles |
 | L1 | Bundled `blob-client.js` lacks third-party notices | Medium | PR 6 |
 | L2 | cross-spawn / zod advisories (above) | Medium (not request-reachable) | PR 6 |
 
@@ -211,7 +211,7 @@ fast "sign out everywhere" reaches other instances.
 | hipaasynth-svg/mysite#2 | Payment integrity (stacked on #1) | open |
 | PR 3 (this branch) | Authentication and security hardening; this document | in progress |
 | PR 4 (stacked on #3) | Private storage, downloads, environment isolation | open (draft) |
-| PR 5 | Backup, restore, installation, financial accuracy | planned |
+| PR 5 (stacked on #4) | Backup, restore, installation, financial accuracy | open (draft) |
 | PR 6 | Dependencies, licenses, release engineering, integration tests | planned |
 
 ## Test results
@@ -223,6 +223,7 @@ fast "sign out everywhere" reaches other instances.
 | PR 2 | 187 pass, 0 fail |
 | PR 3 (before review) | 206 pass, 0 fail |
 | After review fixes: PR 1 / PR 2 / PR 3 | 177 / 214 / 242 pass, 0 fail (PR 3: 3 consecutive full runs) |
+| PR 4 / PR 5 | 255 / 267 pass, 0 fail |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -264,9 +265,9 @@ first. Full list and costs: PR 5.
 - [x] Preview environments can't cause production side effects (PR 4)
 - [x] Purchased files protected once a private store is connected (PR 4; owner creates the store after a price check); download limit atomic
 - [x] Security hardening: A1–A13 fixed; strict CSP enforced; XSS/SSRF review and AI assistant audit done (PR 3)
-- [ ] Backup and restore demonstrated on a disposable installation (PR 5)
-- [ ] Fresh installation tested end to end in Stripe test mode (PR 5)
-- [ ] Financial accuracy audit (PR 5/6)
+- [x] Backup and restore demonstrated on a disposable installation (PR 5, in-process; a real-project run is still owed)
+- [~] Fresh installation tested end to end in Stripe test mode (PR 5 in-process with fakes; real new Vercel project still owed)
+- [x] Financial accuracy audit (PR 5: two defects fixed, four accounting choices documented)
 - [ ] AI assistant, XSS, SSRF, upload audits (PR 3/4)
 - [ ] Dependencies, notices, release notes, upgrade and rollback docs (PR 6)
 - [ ] Owner has reviewed and merged the required PRs

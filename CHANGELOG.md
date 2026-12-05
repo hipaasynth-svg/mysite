@@ -5,6 +5,14 @@ Every change that affects an installation is listed here. The version is in
 
 ## Unreleased (commercial-readiness hardening)
 
+### Backup, installation and money reports (PR 5)
+- Admin → Backup: download one encrypted backup file of all your records
+  and listings; restore puts back only what's missing and never overwrites.
+- docs/INSTALL.md: every setting, running costs, first-run checklist,
+  upgrading and rolling back.
+- Sales reports no longer count another site's sales on a shared Stripe
+  account, and the year follows your time zone (`TIME_ZONE`).
+
 ### Downloads, private storage and previews (PR 4)
 - A paid download's 5 uses are counted in one atomic step before the file is
   given; ten simultaneous clicks get it five times. If the use can't be
