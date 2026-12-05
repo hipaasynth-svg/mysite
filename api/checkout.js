@@ -24,6 +24,7 @@ import crypto from 'node:crypto';
 import { trustedOrigin } from './_origin.js';
 import { installTags, envName, ownership, isOurs } from './_install.js';
 import { updateSealed } from './_sealed.js';
+import { privateEnabled } from './_private.js';
 import Stripe from 'stripe';
 import { readManifest } from './_manifest.js';
 import { loadConfig, localPickup, siteInfo } from './_config.js';
@@ -450,6 +451,13 @@ async function startReproductionCheckout(stripe, req, res, body, pieceId) {
     };
   } else {
     const dl = offers.download;
+    // Paid downloads need the private store (second review, 2026-12-05): a
+    // public address isn't protection for what the buyer pays for. Existing
+    // installations that accept that risk set ALLOW_PUBLIC_DOWNLOADS=1.
+    if (body.kind === 'download' && !privateEnabled() && String(process.env.ALLOW_PUBLIC_DOWNLOADS || '').trim() !== '1') {
+      res.status(503).json({ error: 'Downloads aren’t on sale yet: the studio is setting up protected delivery. Email to order one.' });
+      return;
+    }
     if (!dl) {
       res.status(404).json({ error: 'A download isn’t offered for this painting.' });
       return;
@@ -546,14 +554,20 @@ async function deliverDownload(req, res) {
     // can't share a use, and if the use can't be recorded no file is given.
     // Older sales kept the count on the Stripe payment; it carries over.
     const fromStripe = Number((pi && pi.metadata && pi.metadata.downloads) || 0);
+    // What is counted is an AUTHORIZATION (a link handed out), not a finished
+    // download: the file comes straight from storage, so the site can't see
+    // whether it completed. If handing out the link fails, the use is given
+    // back (below).
     let used = null;
+    const ledger = `dl-${session.id.replace(/[^\w-]/g, '').slice(0, 120)}`;
+    const attempt = crypto.randomBytes(8).toString('hex');
     try {
-      await updateSealed(`dl-${session.id.replace(/[^\w-]/g, '').slice(0, 120)}`, (cur) => {
+      await updateSealed(ledger, (cur) => {
         used = null; // reset on every run: a lost race re-runs this function
         const n = Math.max(fromStripe, cur && Number.isInteger(cur.used) ? cur.used : 0);
         if (n >= MAX_DOWNLOADS) return undefined;
         used = n + 1;
-        return { used, at: [...((cur && cur.at) || []), new Date().toISOString()].slice(-MAX_DOWNLOADS) };
+        return { used, at: [...((cur && cur.at) || []), new Date().toISOString()].slice(-MAX_DOWNLOADS), attempts: [...((cur && cur.attempts) || []), attempt].slice(-20) };
       }, { tries: 12 });
     } catch (err) {
       page(res, 503, 'Please try again in a minute', 'Your download couldn’t be counted just now, so it wasn’t started. Your link still works.');
@@ -563,7 +577,18 @@ async function deliverDownload(req, res) {
       page(res, 429, 'This download link has been used up', `Each link works ${MAX_DOWNLOADS} times. Email the studio and we’ll send you a fresh one.`);
       return;
     }
-    const file = await purchaseCopy(session.id, master);
+    let file;
+    try {
+      file = await purchaseCopy(session.id, master);
+    } catch (err) {
+      // No link was handed out: give this attempt's use back (only its own).
+      await updateSealed(ledger, (cur) => {
+        if (!cur || !Array.isArray(cur.attempts) || !cur.attempts.includes(attempt)) return undefined;
+        return { ...cur, used: Math.max(0, cur.used - 1), attempts: cur.attempts.filter((a) => a !== attempt) };
+      }, { tries: 12 }).catch(() => {});
+      page(res, 503, 'Please try again in a minute', 'Your file couldn’t be prepared just now. This try wasn’t counted; your link still works.');
+      return;
+    }
     // The Dashboard copy of the count; the stored count above is the record.
     if (pi && pi.id) await stripe.paymentIntents.update(pi.id, { metadata: { downloads: String(used) } }).catch((e) => console.error('download count mirror:', (e && e.message) || e));
     // downloadUrl makes the browser save the file instead of opening it.

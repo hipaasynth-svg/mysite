@@ -27,11 +27,11 @@ export const faults = { headErrors: 0, putConflicts: 0, staleReads: 0, noEtag: 0
 // Deterministic races: `hooks.beforePut` (async, may await a barrier) runs at
 // the start of every put, before the store is checked, so a test can line up
 // two writers that both read the same version.
-export const hooks = { beforePut: null, truncatePut: null };
+export const hooks = { beforePut: null, truncatePut: null, signFails: 0 };
 export const ops = { put: 0 }; // writes, for tests that count billed operations
 export function reset() {
   store.clear(); privateStore.clear(); faults.headErrors = 0; faults.putConflicts = 0; faults.staleReads = 0; faults.noEtag = 0; faults.headNoEtag = 0;
-  faults.failHead = null; faults.failGet = null; hooks.beforePut = null; hooks.truncatePut = null; ops.put = 0;
+  faults.failHead = null; faults.failGet = null; hooks.beforePut = null; hooks.truncatePut = null; hooks.signFails = 0; ops.put = 0;
 }
 
 /** A barrier for `n` parties: each `await b.wait()` resolves once all n arrive. */
@@ -104,7 +104,9 @@ export async function get(path, opts = {}) {
   if (!b) return null;
   return { statusCode: 200, stream: new Response(b.body).body, headers: new Headers({ etag: b.etag }), blob: { pathname: p, etag: b.etag, size: b.body.length, contentType: b.type || '' } };
 }
-export async function issueSignedToken(o = {}) { return { pathname: o.pathname, validUntil: o.validUntil, ops: o.operations }; }
+export async function issueSignedToken(o = {}) {
+  if (hooks.signFails > 0) { hooks.signFails -= 1; throw new BlobError('signing service unavailable'); }
+  return { pathname: o.pathname, validUntil: o.validUntil, ops: o.operations }; }
 export async function presignUrl(t, o) {
   const until = Math.min(o.validUntil || t.validUntil, t.validUntil || Infinity);
   return { presignedUrl: `${PHOST}${o.pathname}?sig=fake&exp=${until}` };

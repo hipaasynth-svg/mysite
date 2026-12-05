@@ -16,6 +16,7 @@
 // Not covered: the print file sent to Printful (a resized crop) stays at an
 // unguessable public address, because Printful has to fetch it by URL.
 import { list, head, put, del, get, issueSignedToken, presignUrl } from '@vercel/blob';
+import { assertWritable } from './_media.js';
 
 export const privateToken = () => String(process.env.PRIVATE_BLOB_READ_WRITE_TOKEN || '').trim();
 export const privateEnabled = () => Boolean(privateToken());
@@ -32,6 +33,7 @@ export async function headPrivate(pathname) {
 }
 
 export async function deletePrivate(urls) {
+  assertWritable(urls);
   return del(urls, opts());
 }
 
@@ -52,5 +54,6 @@ export async function readPrivate(pathname) {
 
 /** Store bytes privately at exactly `pathname`, never overwriting. */
 export async function putPrivate(pathname, body, contentType) {
+  assertWritable(pathname);
   return put(pathname, body, { access: 'private', contentType, addRandomSuffix: false, allowOverwrite: false, ...opts() });
 }
