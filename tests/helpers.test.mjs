@@ -133,7 +133,8 @@ test('a helper can’t reach money, records, settings, other helpers, gift cards
 
 test('a helper can upload an ordinary photo', async () => {
   const key = await addHelper();
-  const png = 'data:image/png;base64,' + Buffer.from('fake').toString('base64');
+  // A real PNG signature: uploads are checked by their first bytes (PR 6).
+  const png = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]).toString('base64');
   const r = await call(upload, { body: { dataUrl: png, folder: 'paintings' }, headers: as(key) });
   assert.equal(r.code, 200, JSON.stringify(r.body));
 });

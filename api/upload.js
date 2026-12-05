@@ -134,6 +134,10 @@ async function handlePresigned(req, res, body) {
 const ALLOWED_FOLDERS = new Set(['featured', 'studio', 'stones', 'silverRings', 'process', 'paintings', 'sculptures', 'background', 'projects', 'collaborator', 'bio']);
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_DECODED_BYTES = 8 * 1024 * 1024; // 8MB safety cap after decoding
+const looksLike = (type, b) => (type === 'image/jpeg' ? b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff
+  : type === 'image/png' ? b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    : type === 'image/webp' ? b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP'
+      : false);
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -185,6 +189,12 @@ export default async function handler(req, res) {
     return;
   }
   const buffer = Buffer.from(base64, 'base64');
+  // The bytes must really be the photo type claimed (a file's first bytes),
+  // so nothing else can be stored and served under an image's name.
+  if (!looksLike(contentType, buffer)) {
+    res.status(400).json({ error: 'That file isn’t a JPG, PNG or WebP photo.' });
+    return;
+  }
   if (buffer.byteLength > MAX_DECODED_BYTES) {
     res.status(413).json({ error: 'Image too large' });
     return;

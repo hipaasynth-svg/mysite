@@ -102,7 +102,8 @@ test('only photos can be uploaded', async () => {
     const r = await call(upload, { body: { dataUrl, folder: 'paintings' } });
     assert.equal(r.code, 400);
   }
-  const png = 'data:image/png;base64,' + Buffer.from('fake').toString('base64');
+  // A real PNG signature: uploads are checked by their first bytes (PR 6).
+  const png = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]).toString('base64');
   const r = await call(upload, { body: { dataUrl: png, folder: 'paintings' } });
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.match(r.body.url, /\.png$/);

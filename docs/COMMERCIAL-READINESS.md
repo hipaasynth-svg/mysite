@@ -5,12 +5,14 @@ what was found, what is fixed (with the test that proves it), and what still
 stands between this codebase and a commercial release. Each hardening PR
 updates it.
 
-**Current recommendation: NO-GO.** An independent review (2026-12-05) found
-further blockers in PRs 1–3; all 23 are addressed below with a regression
-test each, but passing tests are not proof of correctness against the real
-Vercel Blob, Stripe and Printful, which can't be reached from the test
-environment. Private storage, backup/restore and a verified fresh
-installation are still not done (see the checklist at the end).
+**Final recommendation (2026-12-05, release candidate 2.0.0-rc.1): NO-GO
+until the release gate below passes; GO for a commercial release once it
+does.** Every code-level blocker found (the original audit, and all 23
+findings of the independent review) is fixed with a regression test, and
+269 tests pass. What is left cannot be proven from this environment: the
+behaviour of the real Vercel Blob (public and private), Stripe and Printful
+on a real deployment, plus three owner decisions (private store, firewall
+rule, commercial license terms).
 
 ## Audited baseline
 
@@ -55,16 +57,17 @@ over it again (it would erase these fixes).
 
 | Package | Severity | Path | Assessment |
 |---|---|---|---|
-| cross-spawn 7.0.6 | critical (3 advisories) | `@vercel/blob → @vercel/oidc → @vercel/cli-exec → execa` | Windows-only command/argument injection when spawning processes. Not reachable from request handling on Vercel's Linux runtime; a non-breaking fix exists (`npm audit fix`). **Open: PR 6.** |
-| zod 4.1.11 | high | `@vercel/blob → @vercel/oidc → @vercel/cli-config` | Memory exhaustion on oversized constrained collections; used to parse local CLI config, not request data. The only fix is a breaking `@vercel/blob` upgrade. **Open: PR 6 (evaluate the upgrade with tests).** |
+| cross-spawn 7.0.6 | critical (3 advisories) | `@vercel/blob → @vercel/oidc → @vercel/cli-exec → execa` | Windows-only command/argument injection when spawning processes. Not reachable from request handling on Vercel's Linux runtime; a non-breaking fix exists (`npm audit fix`). **Fixed in PR 6** (package.json `overrides`: cross-spawn 7.1.2). |
+| zod 4.1.11 | high | `@vercel/blob → @vercel/oidc → @vercel/cli-config` | Memory exhaustion on oversized constrained collections; used to parse local CLI config, not request data. The only fix is a breaking `@vercel/blob` upgrade. **Fixed in PR 6** without the breaking upgrade: `overrides` pins zod 4.6.7 (same major). The audit's own suggestion, `@vercel/blob` 2.4.0, would remove the signed-URL API the private store uses. `npm audit` after PR 6: 0 vulnerabilities. |
 
 Production licenses (from `package-lock.json`): MIT 46, Apache-2.0 19,
 LGPL-3.0-or-later 10 (sharp's libvips binaries, fetched by npm at install, not
 committed), ISC 4, BSD-3-Clause 1, 0BSD 1, MIT-0 1, mixed 4.
 Bundled vendor files: `js/vendor/qrcode.js` (MIT, notice present);
 `js/vendor/blob-client.js` (a minified bundle of `@vercel/blob/client`,
-Apache-2.0, and its dependencies) **carries no third-party notices: open,
-PR 6** (add a THIRD-PARTY-NOTICES file). This is an engineering inventory,
+Apache-2.0, and its dependencies) **carried no third-party notices; fixed in PR 6**: THIRD-PARTY-NOTICES.md
+(inventory of all 62 production packages as installed, the bundle's notices,
+and the LGPL notice and source pointer for sharp's libvips). This is an engineering inventory,
 not legal advice.
 
 ## Findings
@@ -121,13 +124,14 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | B1 | No authenticated export or backup/restore of business records | High | **Fixed in PR 5**: owner-only backup (every encrypted record file as stored + listings, SHA-256 per file) and create-only restore (never overwrites; safe to repeat; damaged files refused; key mismatch reported). Demonstrated on a disposable install in `tests/pr5-backup.test.mjs` (fill → back up → wipe → restore → every record checked). Not included: photo/scan files (listed with counts and sizes). Limit: one file per request, max 2.8 MB (the records file is ~2.5 MB at the 10,000-expense limit). Not run on a real Vercel project from here |
 | I1 | Fresh installation not yet verified end to end in a disposable environment | High | **Covered in PR 5 in-process**: `tests/pr5-fresh-install.test.mjs` runs empty storage → first sign-in → two-step setup → first listing → Stripe test-mode checkout → webhook → Sold → daily job (and its refusal without CRON_SECRET) → backup, through the real handlers with the fakes. **Still owed:** the same on a real new Vercel project in Stripe test mode (needs the owner's accounts; no spending). docs/INSTALL.md: every setting, costs, first-run checklist, upgrade and rollback |
 | M1 | Financial reports | Medium | **PR 5**: fixed — sales from another installation on a shared Stripe account were counted as income (only the legacy `orderType` marker was excluded; now `ownership()`); the year was cut at a fixed Central offset (now the owner's `TIME_ZONE`, DST-aware). Tests: `tests/pr5-finance.test.mjs` (the ownership test fails on the old rule). **Documented, not changed (owner/accountant decisions):** gift-certificate sales are counted as income when sold (cash basis), not as a liability until redeemed; dispute amounts and the bank's dispute fee are not subtracted (shown flagged "disputed"); a year with more than 2,000 checkouts is truncated and says so; fees are Stripe's actual fees, and unknown (blank) until the charge settles |
-| L1 | Bundled `blob-client.js` lacks third-party notices | Medium | PR 6 |
-| L2 | cross-spawn / zod advisories (above) | Medium (not request-reachable) | PR 6 |
+| L1 | Bundled `blob-client.js` lacked third-party notices | Medium | **Fixed in PR 6** (THIRD-PARTY-NOTICES.md; pointer at the top of the bundle) |
+| L2 | cross-spawn / zod advisories | Medium (not request-reachable) | **Fixed in PR 6** (overrides; `npm audit`: 0) |
+| U1 | Photo uploads trusted the type the browser claimed; any bytes could be stored as an "image" | Medium | **Fixed in PR 6**: the first bytes must match JPEG, PNG or WebP. Test: `tests/pr6-upload.test.mjs` (HTML/SVG dressed as a photo refused; failed before). Scans (masters) are already limited to JPEG/PNG and size by the upload token and decoded by sharp before printing |
 
 ### Not yet audited
 
-Upload validation (part of Phase 5), mobile and accessibility checks. Until
-audited, these are unknown, not "fine".
+Mobile layout and accessibility of the admin (not part of this hardening
+scope). Until audited, these are unknown, not "fine".
 
 ### Reviewed, no defect found (PR 3)
 
@@ -212,7 +216,7 @@ fast "sign out everywhere" reaches other instances.
 | PR 3 (this branch) | Authentication and security hardening; this document | in progress |
 | PR 4 (stacked on #3) | Private storage, downloads, environment isolation | open (draft) |
 | PR 5 (stacked on #4) | Backup, restore, installation, financial accuracy | open (draft) |
-| PR 6 | Dependencies, licenses, release engineering, integration tests | planned |
+| PR 6 (stacked on #5) | Dependencies, licenses, upload check, release notes, version 2.0.0-rc.1, final recommendation | open (draft) |
 
 ## Test results
 
@@ -223,7 +227,7 @@ fast "sign out everywhere" reaches other instances.
 | PR 2 | 187 pass, 0 fail |
 | PR 3 (before review) | 206 pass, 0 fail |
 | After review fixes: PR 1 / PR 2 / PR 3 | 177 / 214 / 242 pass, 0 fail (PR 3: 3 consecutive full runs) |
-| PR 4 / PR 5 | 255 / 267 pass, 0 fail |
+| PR 4 / PR 5 / PR 6 | 255 / 267 / 269 pass, 0 fail (`npm run check`, PR 6 twice) |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -268,8 +272,43 @@ first. Full list and costs: PR 5.
 - [x] Backup and restore demonstrated on a disposable installation (PR 5, in-process; a real-project run is still owed)
 - [~] Fresh installation tested end to end in Stripe test mode (PR 5 in-process with fakes; real new Vercel project still owed)
 - [x] Financial accuracy audit (PR 5: two defects fixed, four accounting choices documented)
-- [ ] AI assistant, XSS, SSRF, upload audits (PR 3/4)
-- [ ] Dependencies, notices, release notes, upgrade and rollback docs (PR 6)
+- [x] AI assistant, XSS, SSRF (PR 3) and upload (PR 6) audits
+- [x] Dependencies, notices, release notes, upgrade and rollback docs (PR 6; docs/INSTALL.md, CHANGELOG 2.0.0-rc.1)
+- [ ] Release gate on a real preview deployment (below)
 - [ ] Owner has reviewed and merged the required PRs
 
 **Recommendation: NO-GO** until every box above is checked.
+
+## Release gate (what turns NO-GO into GO)
+
+Run on a **preview deployment** of PR 6's branch (Stripe **test** keys; a
+preview refuses live keys), by the owner or with the owner's access. Each
+step checks something the in-process tests could only simulate.
+
+1. **Storage versions (R1.3):** in /admin, change a price and save, then save
+   again from a second browser tab without reloading. Expected: the second
+   save is refused or merged, never a silent overwrite, and no "version
+   couldn't be confirmed" error on a normal save. (If that error appears on
+   every save, Vercel isn't sending ETags; stop and report.)
+2. **Photo upload:** upload one photo and one hi-res scan. Expected: both
+   appear; the browser console shows no Content-Security-Policy errors.
+3. **Test-mode sale:** buy a piece with card 4242 4242 4242 4242. Expected:
+   it turns Sold within a minute; one studio email marked [Preview].
+4. **Download:** buy a download (test mode), open the link 6 times.
+   Expected: 5 downloads, then "used up". With a private store connected:
+   the link stops working after 5 minutes.
+5. **Daily job:** in Vercel → Cron Jobs, run the job once. Expected: 200 and
+   the morning email.
+6. **Backup:** Admin → Backup → Download a backup; open the file and check
+   it lists your records. (Restore is proven on a disposable install in the
+   tests; on a real site it only adds what's missing.)
+7. **Sign-in:** 6 wrong tries from one browser, each with a 6-digit code
+   typed (an empty code box isn't counted): the 6th is paused for 15
+   minutes; a right password and code from your usual device still works.
+
+Owner decisions outstanding (none blocks the gate):
+- Create the private store after checking Vercel's Blob pricing (D2).
+- Add the Vercel Firewall rate-limit rule if the plan includes it (R3.3).
+- Commercial license terms (LICENSE.md is untouched, as instructed).
+- Whether gift-certificate sales should be reported as a liability until
+  redeemed (M1; currently cash basis).
