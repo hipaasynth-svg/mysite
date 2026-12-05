@@ -22,7 +22,9 @@
 import { put, issueSignedToken } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken, handleUploadPresigned } from '@vercel/blob/client';
 import { whoIs } from './_auth.js';
-import { newMasterPath, pruneMasters, masterPrefix, validPieceId, findMaster } from './_prints.js';
+import { newMasterPath, pruneMasters, commitMaster, isMasterPathFor, validPieceId, findMaster } from './_prints.js';
+import { mediaPath, assertWritable } from './_media.js';
+import { privateEnabled, privateToken, signedLink } from './_private.js';
 
 const MASTER_TYPES = ['image/jpeg', 'image/png'];
 const MASTER_MAX_BYTES = 200 * 1024 * 1024;
@@ -36,6 +38,20 @@ async function handleMaster(req, res, body) {
     if (body.action === 'master-token') {
       const contentType = MASTER_TYPES.includes(body.contentType) ? body.contentType : 'image/jpeg';
       const pathname = newMasterPath(body.pieceId, contentType);
+      // A private store connected (api/_private.js): the scan goes there,
+      // with a client token made from THAT store's key.
+      if (privateEnabled()) {
+        const clientToken = await generateClientTokenFromReadWriteToken({
+          token: privateToken(),
+          pathname,
+          allowedContentTypes: MASTER_TYPES,
+          maximumSizeInBytes: MASTER_MAX_BYTES,
+          validUntil: Date.now() + 15 * 60 * 1000,
+          addRandomSuffix: false,
+        });
+        res.status(200).json({ pathname, clientToken, access: 'private' });
+        return;
+      }
       if (!process.env.BLOB_READ_WRITE_TOKEN) {
         res.status(200).json({ pathname, presigned: true });
         return;
@@ -56,15 +72,26 @@ async function handleMaster(req, res, body) {
         res.status(404).json({ error: 'No hi-res scan is stored for this painting yet.' });
         return;
       }
-      res.status(200).json({ url: master.url });
+      // A private scan: a link that works for 10 minutes, for the crop screen.
+      res.status(200).json({ url: master.private ? await signedLink(master.pathname, 600) : master.url, private: Boolean(master.private) });
       return;
     }
-    const keep = typeof body.keep === 'string' && body.keep.startsWith(masterPrefix(body.pieceId)) ? body.keep : '';
-    if (!keep) {
+    // master-commit (master-prune kept as its old name): make the uploaded
+    // scan current after checking it, then remove old scans safely
+    // (api/_prints.js commitMaster / pruneMasters).
+    const keep = typeof body.keep === 'string' ? body.keep : (typeof body.pathname === 'string' ? body.pathname : '');
+    if (!isMasterPathFor(body.pieceId, keep)) {
       res.status(400).json({ error: 'Missing the scan to keep' });
       return;
     }
-    const removed = await pruneMasters(body.pieceId, keep);
+    let removed = 0;
+    try {
+      await commitMaster(body.pieceId, keep);
+      removed = await pruneMasters(body.pieceId);
+    } catch (err) {
+      res.status(err.userFacing ? 409 : 500).json({ error: String((err && err.message) || err), kept: true });
+      return;
+    }
     res.status(200).json({ ok: true, removed });
   } catch (err) {
     res.status(500).json({ error: 'Hi-res upload failed', detail: String((err && err.message) || err) });
@@ -73,9 +100,7 @@ async function handleMaster(req, res, body) {
 
 // A scan path exactly as newMasterPath() makes it, for this piece only.
 function isMasterPath(pathname, pieceId) {
-  return validPieceId(pieceId) && typeof pathname === 'string'
-    && pathname.startsWith(masterPrefix(pieceId))
-    && /^[0-9a-f]{64}\.(jpg|png)$/.test(pathname.slice(masterPrefix(pieceId).length));
+  return validPieceId(pieceId) && isMasterPathFor(pieceId, pathname);
 }
 
 // Keyless (OIDC) version of the master-token: signs one upload to the path
@@ -127,7 +152,7 @@ export default async function handler(req, res) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }
-  const scanRequest = req.body && (req.body.type === 'blob.generate-presigned-url' || ['master-token', 'master-prune', 'master-get'].includes(req.body.action));
+  const scanRequest = req.body && (req.body.type === 'blob.generate-presigned-url' || ['master-token', 'master-prune', 'master-commit', 'master-get'].includes(req.body.action));
   if (scanRequest && who.role !== 'owner') {
     res.status(403).json({ error: 'Only the owner can manage hi-res scans.' });
     return;
@@ -137,7 +162,7 @@ export default async function handler(req, res) {
     await handlePresigned(req, res, req.body);
     return;
   }
-  if (req.body && ['master-token', 'master-prune', 'master-get'].includes(req.body.action)) {
+  if (req.body && ['master-token', 'master-prune', 'master-commit', 'master-get'].includes(req.body.action)) {
     await handleMaster(req, res, req.body);
     return;
   }
@@ -171,7 +196,8 @@ export default async function handler(req, res) {
   }
 
   const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[contentType];
-  const pathname = `gallery/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+  const pathname = mediaPath(`gallery/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`);
+  assertWritable(pathname);
 
   try {
     const blob = await put(pathname, buffer, {

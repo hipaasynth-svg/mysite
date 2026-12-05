@@ -5,6 +5,18 @@ Every change that affects an installation is listed here. The version is in
 
 ## Unreleased (commercial-readiness hardening)
 
+### Downloads, private storage and previews (PR 4)
+- A paid download's 5 uses are counted in one atomic step before the file is
+  given; ten simultaneous clicks get it five times. If the use can't be
+  recorded, the buyer is asked to try again and nothing is handed out.
+- Optional private store (`PRIVATE_BLOB_READ_WRITE_TOKEN`): new scans upload
+  privately, buyers get a 5-minute signed link, and existing scans move over a
+  few a day, each copy verified byte for byte before the public one is deleted.
+  A scan is never deleted unless its replacement is confirmed. Without a
+  private store the admin warns that paid files are only unguessable.
+- Preview copies of the site can't take live payments, place print orders or
+  add people to the mailing list, and their notices are marked [Preview].
+
 ### Independent review fixes (2026-12-05)
 - Two devices editing records at once: merged field by field; a money figure
   both changed keeps both values until you pick one (top of the admin). An

@@ -144,7 +144,20 @@ async function saved() {
 }
 
 /** Vercel environment variable first, then the Connections screen. */
+// A preview copy of the site (VERCEL_ENV=preview) must never touch real
+// money: a buyer paying on a preview would be charged, and the real site's
+// webhook would ignore the order (it isn't tagged for production), so it
+// would never ship. Previews only use TEST-mode Stripe keys; a live key is
+// treated as not set there.
+const LIVE_STRIPE = /^(sk|rk)_live_/;
+export const isPreviewEnv = () => process.env.VERCEL_ENV === 'preview';
+const previewSafe = (name, v) => (name === 'STRIPE_SECRET_KEY' && isPreviewEnv() && LIVE_STRIPE.test(v) ? '' : v);
+
 export async function getSetting(name) {
+  return previewSafe(name, await rawSetting(name));
+}
+
+async function rawSetting(name) {
   const fromEnv = (process.env[name] || '').trim();
   if (fromEnv) return fromEnv;
   // Older setups named the Grok key XAI_API_KEY.
@@ -158,7 +171,7 @@ export async function getSetting(name) {
 
 /** Synchronous read of an already-loaded saved setting (see _gift.js). */
 export function getSettingCached(name) {
-  return (cache.values && cache.values[name]) ? String(cache.values[name]) : '';
+  return previewSafe(name, (cache.values && cache.values[name]) ? String(cache.values[name]) : '');
 }
 
 /** What the Connections screen may show: never a saved secret's value. */

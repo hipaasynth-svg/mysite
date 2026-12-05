@@ -54,6 +54,9 @@ previous key must stay set after a rotation (see docs/COMMERCIAL-READINESS.md).
 
 ## What the keys don't protect
 
-Photos, the public listings and high-resolution masters are in public storage
-at unguessable addresses; they are not encrypted (see "Decisions needed" in
-docs/COMMERCIAL-READINESS.md).
+Photos and the public listings are public by design. High-resolution scans
+(what download buyers pay for) are in a private store when one is connected
+(`PRIVATE_BLOB_READ_WRITE_TOKEN`, see docs/COMMERCIAL-READINESS.md, D2);
+otherwise they are at unguessable public addresses and the admin says so.
+The print file sent to Printful is always at an unguessable public address,
+because Printful fetches it by URL.
