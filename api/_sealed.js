@@ -98,7 +98,9 @@ async function readVersion({ key, path }) {
       if (err.unverified) throw err;
       throw storageError(err);
     }
-    if (res.status === 404) return null;
+    // head() just found it, so a 404 now is not "nothing saved": it changed
+    // (or the CDN disagrees) mid-read. Read again; never treat it as absent.
+    if (res.status === 404) continue;
     if (!res.ok) throw storageError(null, res.status);
     let buf;
     try { buf = Buffer.from(await res.arrayBuffer()); } catch (err) { throw storageError(err); }
