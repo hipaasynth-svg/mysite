@@ -133,7 +133,9 @@ test('a helper can’t reach money, records, settings, other helpers, gift cards
 
 test('a helper can upload an ordinary photo', async () => {
   const key = await addHelper();
-  const png = 'data:image/png;base64,' + Buffer.from('fake').toString('base64');
+  // A real (tiny) PNG: uploads are decoded, not just sniffed (PR 6).
+  const { default: sharp } = await import('sharp');
+  const png = 'data:image/png;base64,' + (await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).png().toBuffer()).toString('base64');
   const r = await call(upload, { body: { dataUrl: png, folder: 'paintings' }, headers: as(key) });
   assert.equal(r.code, 200, JSON.stringify(r.body));
 });

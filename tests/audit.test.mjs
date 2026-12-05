@@ -102,7 +102,9 @@ test('only photos can be uploaded', async () => {
     const r = await call(upload, { body: { dataUrl, folder: 'paintings' } });
     assert.equal(r.code, 400);
   }
-  const png = 'data:image/png;base64,' + Buffer.from('fake').toString('base64');
+  // A real (tiny) PNG: uploads are decoded, not just sniffed (PR 6).
+  const { default: sharp } = await import('sharp');
+  const png = 'data:image/png;base64,' + (await sharp({ create: { width: 4, height: 4, channels: 3, background: '#000' } }).png().toBuffer()).toString('base64');
   const r = await call(upload, { body: { dataUrl: png, folder: 'paintings' } });
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.match(r.body.url, /\.png$/);
