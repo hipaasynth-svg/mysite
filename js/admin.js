@@ -1266,7 +1266,7 @@
       const list = finSales.filter((s) => s.kind === k);
       return list.length ? row(KIND_LABEL[k], totals(list)) : '';
     }).join('');
-    const detail = finSales.slice().reverse().map((s) => `<tr${s.refunded || s.disputed ? ' class="is-flag"' : ''}><td>${new Date(s.date).toLocaleDateString('en-US')}</td><td class="l">${KIND_LABEL[s.kind] || s.kind}</td><td class="l">${escHtml(s.item)}${s.detail ? ` <small>${escHtml(s.detail)}</small>` : ''}</td><td class="l">${escHtml(s.buyer)}</td><td>${money(s.subtotal)}</td><td>${money(s.tax)}</td><td>${money(s.total)}</td><td>${money(s.fee)}</td><td>${money(s.net)}${s.disputed ? ' <small>disputed</small>' : ''}</td></tr>`).join('');
+    const detail = finSales.slice().reverse().map((s) => `<tr${s.refunded || s.disputed ? ' class="is-flag"' : ''}><td>${new Date(s.date).toLocaleDateString('en-US')}</td><td class="l">${escHtml(KIND_LABEL[s.kind] || s.kind)}</td><td class="l">${escHtml(s.item)}${s.detail ? ` <small>${escHtml(s.detail)}</small>` : ''}</td><td class="l">${escHtml(s.buyer)}</td><td>${money(s.subtotal)}</td><td>${money(s.tax)}</td><td>${money(s.total)}</td><td>${money(s.fee)}</td><td>${money(s.net)}${s.disputed ? ' <small>disputed</small>' : ''}</td></tr>`).join('');
     out.innerHTML = `
       <div class="admin-fin-cards">
         <div><span>Sales (price)</span><strong>${money(yearT.subtotal)}</strong></div>

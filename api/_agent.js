@@ -151,7 +151,14 @@ export function buildAgentData({ vault, totals, alerts, manifest, setup, sales, 
 
 // Fold the last few turns into one message, so it works the same on every
 // AI service.
+// Records are typed by people (a helper's piece title, a bill name): text that
+// imitates the block markers could close the DATA block early and pose as
+// the owner. Neutralise the markers inside records.
+const MARKERS = /<\s*\/?\s*(DATA|OWNER_INSTRUCTIONS)\s*>/gi;
+export const defang = (text) => String(text == null ? '' : text).replace(MARKERS, '[tag removed]');
+
 export function agentPrompt(data, history, question) {
+  data = defang(data);
   const turns = (Array.isArray(history) ? history : []).slice(-8)
     .filter((t) => t && typeof t.text === 'string' && (t.role === 'owner' || t.role === 'agent'))
     .map((t) => `${t.role === 'owner' ? 'OWNER' : 'YOU'}: ${t.text.slice(0, 2000)}`);

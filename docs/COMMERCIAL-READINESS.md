@@ -100,7 +100,12 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 | A7 | No request-body limits below Vercel's 4.5 MB | Medium | none | per-route limits, 413 (PR 3) | "oversized requests are refused…" |
 | A8 | Recovery codes single-use under concurrency | (verified, no defect) | updateSealed already removes the hash atomically | test added (PR 3) | "a recovery code used twice at the same moment…" |
 | A5 | Records encrypted with the admin password when `STUDIO_DATA_KEY` is unset (a password change locks them away); no rotation path; scrypt re-derived on every operation | High | password doubles as key | critical alert + checklist until a 32+ character data key is set; `STUDIO_DATA_KEY_PREVIOUS` / `ADMIN_PASSWORD_PREVIOUS` migrate files on read (create-only); derived keys cached; docs/KEYS.md (backup, recovery, rotation) (PR 3). Not a hard requirement on upgrade: refusing writes would stop older sites recording sales | "rotating the data key…", "an older site without a data key can recover…" |
-| A6 | CSP was `frame-ancestors` only | Medium | none | enforced: `frame-ancestors 'self'; object-src 'none'; base-uri 'self'`. A strict policy (no inline script; fonts, Blob, Stripe allowed) ships as **report-only**, measured in Chromium: it would block 2 inline scripts on the blueprint page; from the code, also home.html's image-fallback script and piece.js's `onerror` attribute. Those 4 must move to files before enforcing (PR 3 part 2) | Playwright run, see PR 3 |
+| A6 | CSP was `frame-ancestors` only | Medium | none | the 4 inline scripts moved to files (blueprint data now a JSON block); strict policy **enforced**: `script-src 'self'`, no inline script, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'self'`, connect limited to self + Vercel Blob, forms to self + Stripe. Images/media from any https host so linked photos keep working (PR 3) | Chromium with the enforced header: 0 violations on /, /blueprint, /piece, /gift, /admin, /tag, /window; buy button, photo fallback and blueprint verified; "no page has an inline script…", "the strict policy is enforced…" |
+| A9 | Stored XSS: the piece page's search-engine JSON block didn't escape `<`, so a title containing `</script>` (typed by the owner **or a helper**) ran script on the public piece page, same origin as /admin | High | `JSON.stringify` inside `<script>` without escaping | `<` escaped as `\u003c` (PR 3); the enforced CSP is a second layer | "a piece title can’t break out…" (fails on the old code) |
+| A10 | A session created in the same millisecond as "sign out everywhere" survived it | Low | `iat < epoch` | `iat <= epoch` (fail closed) (PR 3); also removed an intermittent test failure | "a session made in the same millisecond…" (fails on the old code) |
+| A11 | The Zoho region setting was put into the host the Zoho client secret and refresh token are sent to (`accounts.zoho.<region>`); a value like `evil.com/x?` sends them elsewhere | Low (owner-set; env or settings) | free text in a hostname | only Zoho's regions accepted, at save and at use (PR 3) | "the Zoho region can’t point…" |
+| A12 | AI assistant: a record containing `</DATA>` could close the data block and pose as the owner | Low | delimiter not neutralised | markers in records replaced (PR 3). Verified: owner-only endpoint, no tools, answers shown as plain text (no auto-loaded images or links), sources are click-only http(s) links, buyer names/emails and keys not sent | "a record can’t close the assistant’s DATA block…" |
+| A13 | Admin finance table inserted a sale's kind unescaped | Low | missing escape | escaped (PR 3) | code review |
 | Q1 | My own first draft of the claims kept a stale "won" flag across retried mutations (both racers "won") | High (caught pre-merge) | flag not reset per run | reset on every run, 4 places (PR 2) | deterministic race tests |
 
 ### Verified, open
@@ -118,9 +123,19 @@ Status: Fixed (PR, test) / Open / Accepted limitation.
 
 ### Not yet audited
 
-The AI assistant (Phase 9), upload validation (part of Phase 5), XSS review of
-every dynamic insertion, SSRF review of server-side fetches, mobile and
-accessibility checks. Until audited, these are unknown, not "fine".
+Upload validation (part of Phase 5), mobile and accessibility checks. Until
+audited, these are unknown, not "fine".
+
+### Reviewed, no defect found (PR 3)
+
+- **XSS:** every `innerHTML` in js/ was read. Public pages (main.js, gallery,
+  projects, gift) escape record text; the pricing grid inserts js/config.js
+  text unescaped, which is deploy-time code the owner controls, not stored
+  data. Server pages use `escapeHtml`/`brand()`; the one gap is A9.
+- **SSRF:** server fetches go to fixed hosts (Stripe, Printful, Anthropic,
+  OpenAI, xAI, FormSubmit, Zoho) or to Blob URLs from the store's own
+  listing (print masters, the manifest). The one gap is A11. AI image URLs
+  are passed to the AI service, not fetched by the site.
 
 ## Pull requests
 
@@ -140,7 +155,7 @@ accessibility checks. Until audited, these are unknown, not "fine".
 | Baseline 9e1118d | 147 pass, 0 fail |
 | PR 1 | 166 pass, 0 fail |
 | PR 2 | 187 pass, 0 fail |
-| PR 3 (so far) | 197 pass, 0 fail |
+| PR 3 (so far) | 206 pass, 0 fail (3 consecutive full runs) |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -177,7 +192,7 @@ Printful token, email, AI key. Full list and costs: PR 5.
 - [x] Installations can't act on each other's payments (PR 2, pending merge)
 - [ ] Preview environments can't cause production side effects (PR 4)
 - [ ] Private records and purchased files protected (PR 4)
-- [ ] Security hardening: A1–A7 addressed (PR 3); enforcing the strict CSP (4 inline scripts to move), XSS/SSRF review, AI assistant audit still open
+- [x] Security hardening: A1–A13 fixed; strict CSP enforced; XSS/SSRF review and AI assistant audit done (PR 3)
 - [ ] Backup and restore demonstrated on a disposable installation (PR 5)
 - [ ] Fresh installation tested end to end in Stripe test mode (PR 5)
 - [ ] Financial accuracy audit (PR 5/6)

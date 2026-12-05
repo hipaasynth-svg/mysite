@@ -11,6 +11,20 @@
 import { siteInfo } from './_config.js';
 import { readSealed, updateSealed } from './_sealed.js';
 
+// Zoho's data centres. The region is put into the address the Zoho secrets
+// are sent to (accounts.zoho.<region>), so only these exact values are used:
+// anything else could send them to another server.
+export const ZOHO_DC_PATTERN = '^(com|eu|in|com\\.au|jp|com\\.cn|ca|sa|uk)$';
+export function zohoDc(value) {
+  const v = String(value || '').trim().toLowerCase() || 'com';
+  if (!new RegExp(ZOHO_DC_PATTERN).test(v)) {
+    const e = new Error('The Zoho region setting isn’t a Zoho region (use com, eu, in, com.au, jp, com.cn, ca, sa or uk).');
+    e.userFacing = true;
+    throw e;
+  }
+  return v;
+}
+
 const SITE = siteInfo().url;
 const EMAIL_EXAMPLE = siteInfo().email || 'you@yourdomain.com';
 
@@ -64,7 +78,7 @@ export const CONNECTIONS = [
       { key: 'ZOHO_CAMPAIGNS_CLIENT_SECRET', label: 'Client secret', secret: true },
       { key: 'ZOHO_CAMPAIGNS_GRANT_CODE', label: 'One-time code from Zoho', secret: true, transient: true, placeholder: '1000.…', help: 'Used once on Save. Leave blank once the card shows Connected.' },
       { key: 'ZOHO_CAMPAIGNS_REFRESH_TOKEN', label: 'Lasting sign-in (filled in for you)', secret: true, readOnly: true },
-      { key: 'ZOHO_DC', label: 'Zoho region', placeholder: 'com', help: 'com for the US. eu, in, com.au, jp if your Zoho address ends that way.' },
+      { key: 'ZOHO_DC', label: 'Zoho region', placeholder: 'com', pattern: ZOHO_DC_PATTERN, help: 'com for the US. eu, in, com.au, jp if your Zoho address ends that way.' },
     ],
   },
   {
@@ -218,7 +232,7 @@ export async function saveSettings(id, input, clear = []) {
       grant_type: 'authorization_code', code,
       client_id: pick('ZOHO_CAMPAIGNS_CLIENT_ID'), client_secret: pick('ZOHO_CAMPAIGNS_CLIENT_SECRET'),
     });
-    const r = await fetch(`https://accounts.zoho.${pick('ZOHO_DC') || 'com'}/oauth/v2/token?${params}`, { method: 'POST' });
+    const r = await fetch(`https://accounts.zoho.${zohoDc(pick('ZOHO_DC'))}/oauth/v2/token?${params}`, { method: 'POST' });
     const d = await r.json().catch(() => ({}));
     if (!d.refresh_token) errors.push(`Zoho didn’t accept the one-time code (${d.error || r.status}). Codes last 10 minutes and work once: make a new one and try again`);
     else set.ZOHO_CAMPAIGNS_REFRESH_TOKEN = d.refresh_token;

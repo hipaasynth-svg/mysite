@@ -57,7 +57,7 @@ Every change that affects an installation is listed here. The version is in
   now also runs a reconciliation sweep of the last 3 days of checkouts; the
   morning email is claimed atomically.
 
-### Security hardening (PR 3, in progress)
+### Security hardening (PR 3)
 - Sign-in says whether the password or the two-step code failed; an empty
   code box isn't counted as a wrong try; the password comparison ignores a
   stray space or line break pasted into Vercel.
@@ -75,6 +75,15 @@ Every change that affects an installation is listed here. The version is in
   ADMIN_PASSWORD_PREVIOUS move records to the current key the first time
   each is read; derived keys are cached. docs/KEYS.md explains backup,
   recovery and rotation.
-- Content-Security-Policy: object-src 'none' and base-uri 'self' enforced; a
-  strict policy is sent report-only (measured: 4 inline scripts to move
-  before it can be enforced).
+- Content-Security-Policy enforced: scripts only from the site's own files
+  (the last inline scripts moved to js/piece.js, js/img-fallback.js,
+  js/blueprint-start.js), no plugins, no base-tag tricks, no framing by
+  other sites; forms post only to the site and Stripe.
+- Fixed: a piece title containing `</script>` could run script on the
+  public piece page.
+- Fixed: a session made in the same millisecond as "sign out everywhere"
+  survived it.
+- The Zoho region setting accepts only Zoho's regions (it's part of the
+  address the Zoho secrets are sent to).
+- The AI assistant's record block can't be closed early by text inside a
+  record.
