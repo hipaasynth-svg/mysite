@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // The admin page's Save button hits this route with the full desired state
 // (which photo URLs are in which gallery, plus the collaborator content).
 // It overwrites the single manifest.json blob the public site reads from.
@@ -9,6 +10,7 @@
 // `price` of the listed pieces (paintings or sculptures), and writes it back.
 // Nothing else in the manifest is touched. `dryRun: true` reports the change
 // without saving.
+import { claimSale, releaseManualSale } from './_claims.js';
 import { isOwner, hasPriceToken, whoIs } from './_auth.js';
 import { limitHelperSave, logHelper } from './_helpers.js';
 import { EMPTY_MANIFEST, writeManifest, readManifestForWrite } from './_manifest.js';
@@ -237,11 +239,51 @@ export default async function handler(req, res) {
     helperNote = limited.summary;
   }
 
+  // Sales bookkeeping for originals (api/_claims.js). The listing round
+  // comes from the STORED copy, never the browser: relisting a sold piece
+  // starts a fresh round (so it can be sold again), and marking a piece Sold
+  // by hand (sold in person) takes that round's sale claim, so an online
+  // payment for it arriving at the same moment is refunded, not a second sale.
+  const prevById = new Map([...(cur.manifest.paintings || []), ...(cur.manifest.sculptures || [])].map((p) => [p.id, p]));
+  const manualClaims = [];
+  const stamp = (list) => (list || []).map((p) => {
+    const prev = prevById.get(p.id);
+    let listing = prev && Number.isInteger(prev.listing) ? prev.listing : 0;
+    const was = prev ? (prev.status || 'available') : 'available';
+    const now = p.status || 'available';
+    if (prev && was === 'sold' && now !== 'sold') listing += 1;
+    if (now === 'sold' && was !== 'sold') manualClaims.push({ id: p.id, round: listing });
+    const next = { ...p };
+    if (listing) next.listing = listing; else delete next.listing;
+    return next;
+  });
+  manifest = { ...manifest, paintings: stamp(manifest.paintings), sculptures: stamp(manifest.sculptures) };
+  // Each by-hand claim carries this save's own token, so if the save fails it
+  // gives back ONLY the claims it took (never one another save holds). If
+  // taking any claim fails partway, the ones already taken are given back
+  // and nothing is saved.
+  const token = crypto.randomBytes(12).toString('hex');
+  const by = who.role === 'helper' ? `helper:${who.id}` : 'owner';
+  const taken = [];
+  const giveBack = async () => { for (const c of taken) await releaseManualSale(c.id, c.round, token).catch(() => {}); };
+  try {
+    for (const c of manualClaims) {
+      const { won } = await claimSale(c.id, c.round, { manual: true, token, by });
+      if (won) taken.push(c);
+    }
+  } catch (err) {
+    await giveBack();
+    res.status(503).json({ error: 'Couldn’t record the sale(s) just now, so nothing was saved. Try again in a minute.', detail: String((err && err.message) || err) });
+    return;
+  }
+
   try {
     const rev = await writeManifest(manifest, { etag: cur.etag });
     if (helperNote) await logHelper(who, helperNote);
     res.status(200).json({ ok: true, rev });
   } catch (err) {
+    // Nothing was saved: give back any by-hand sale claims taken above.
+    await giveBack();
     if (err.conflict) { res.status(409).json({ error: 'Another save landed at the same moment. Nothing was saved. Reload and try again.', reload: true }); return; }
     res.status(500).json({ error: 'Save failed', detail: String(err && err.message || err) });
   }

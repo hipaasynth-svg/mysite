@@ -499,16 +499,18 @@ export async function setupStatus(known = {}) {
   if (!/^https:\/\//.test(String((cfg.site || {}).url || ''))) need.push('site.url (your web address, starting https://)');
   if (!/@/.test(String((cfg.contact || {}).email || ''))) need.push('contact.email (where customers write to you)');
   const tooShort = String(process.env.ADMIN_PASSWORD || '').length < 16;
+  const cronOff = String(process.env.CRON_SECRET || '').trim().length < 16;
   let twoStep = false;
   try { const { readState, isEnrolled } = await import('./_twofactor.js'); twoStep = isEnrolled(await readState()); } catch { /* reported as not done */ }
   const steps = [
     {
       id: 'security', required: true, card: '', title: 'Lock your sign-in',
       why: 'Your admin controls where the money goes. A long password plus a code from your phone keeps anyone else out, even if they guess the password.',
-      done: !tooShort && twoStep,
+      done: !tooShort && twoStep && !cronOff,
       detail: [
         tooShort ? 'Your admin password is shorter than 16 characters. In Vercel, open Settings → Environment Variables, change ADMIN_PASSWORD to at least 16 characters (a few unrelated words in a row works well), then Redeploy.' : 'Password: long enough.',
         twoStep ? 'Two-step sign-in: on.' : 'Two-step sign-in: not on yet. You set it up the next time you sign in.',
+        cronOff ? 'Daily job: OFF. Add CRON_SECRET in Vercel (a random value of 16+ characters, e.g. from your password manager) and Redeploy. Without it there is no morning email, no clean-up of old download copies, and no daily check that every paid order was finished.' : 'Daily job: on.',
       ].join(' '),
       note: 'If you lose your phone: sign in with your password and one of your 10 recovery codes in the code box. Each one works once. If you lost the recovery codes too: in Vercel add RESET_2FA with the value 1, Redeploy, sign in, and set up the app again with the setup code we email you. Then delete RESET_2FA and Redeploy.',
     },
@@ -693,6 +695,9 @@ const CRITICAL = /stripe|vercel|github|zoho|porkbun|google|gmail|apple|icloud|ba
 // Each alert: { level: critical | warn | info, text, section }
 export function buildAlerts({ vault, checks, manifest, now = Date.now() }) {
   const out = [];
+  if (String(process.env.CRON_SECRET || '').trim().length < 16) {
+    out.push({ level: 'critical', text: 'The daily job is off: add CRON_SECRET (16+ random characters) in Vercel → Settings → Environment Variables and Redeploy. It sends the morning email, cleans up old download copies and finishes any paid order whose notice from Stripe went missing.', section: 'status' });
+  }
   if (String(process.env.RESET_2FA || '').trim() === '1') {
     out.push({ level: 'critical', text: 'RESET_2FA is set in Vercel. Once you have set up your authenticator app again, delete RESET_2FA in Vercel (Settings → Environment Variables) and Redeploy.', section: 'status' });
   }

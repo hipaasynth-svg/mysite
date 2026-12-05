@@ -242,7 +242,10 @@ provider (Zoho Mail works), Printful and an AI service are optional.
    shorter ones are refused).
    Also add `STUDIO_DATA_KEY` with a different long random value; it
    encrypts your records. Keep both somewhere safe, because losing
-   `STUDIO_DATA_KEY` means losing your saved records. Then **Redeploy**.
+   `STUDIO_DATA_KEY` means losing your saved records. And add
+   `CRON_SECRET` with another random value of 16+ characters: it switches
+   on the daily job (morning email, download clean-up, and a check that
+   every paid order was finished). Then **Redeploy**.
 5. **Fill in your details.** In your copy, open `js/config.js`, click the
    pencil, and fill in the `site` and `contact` blocks at the top (marked
    FILL IN). Everything else can wait. Click **Commit changes**. Once
