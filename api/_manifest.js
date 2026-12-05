@@ -138,7 +138,7 @@ export async function readManifestForWrite() {
       const res = await fetchExact(meta);
       return res.ok ? { manifest: normalize(await res.json()), etag: meta.etag || null } : null;
     } catch (err) {
-      if (!err.stale) return null;
+      if (!err.stale) return null; // includes an unverifiable version: never write
       // Changed while being read: read again.
     }
   }

@@ -19,10 +19,10 @@
 //     a Payment Link piece too if you want it auto-marked sold.
 import Stripe from 'stripe';
 import { readManifestExact, updateManifest } from './_manifest.js';
-import { ownership, isOurs } from './_install.js';
+import { ownership, isOurs, legacyTags } from './_install.js';
 import { canonicalOrigin } from './_origin.js';
-import { claimSale, updateSaleClaim, releaseSale, beginOnce, finishOnce, abandonOnce } from './_claims.js';
-import { stampGift } from './_gift.js';
+import { claimSale, saleClaim, updateSaleClaim, releaseSale, beginOnce, finishOnce, abandonOnce } from './_claims.js';
+import { stampGift, reconcileGift } from './_gift.js';
 import { loadConfig, siteInfo } from './_config.js';
 import { fulfillPrint, notifyStudio, removePurchaseCopy } from './_prints.js';
 import { getSetting } from './_settings.js';
@@ -77,11 +77,26 @@ async function readRawBody(req) {
 //     when the checkout completes, and releases it if the payment fails.
 // A "round" is the piece's listing round (piece.listing, bumped when the
 // owner relists a sold piece), so relisting starts a fresh claim.
+// PaymentIntent states that mean the money will never arrive.
+const TERMINAL_FAILED = ['canceled', 'requires_payment_method'];
+
 async function sessionPi(stripe, session) {
   const piId = typeof session.payment_intent === 'string'
     ? session.payment_intent
     : session.payment_intent && session.payment_intent.id;
   return piId ? stripe.paymentIntents.retrieve(piId) : null;
+}
+
+// Was this checkout started on this site? Its success_url is one of this
+// site's origins (the current one, or a domain it used before).
+function startedHere(session) {
+  const url = String((session && session.success_url) || '');
+  if (!url) return false;
+  let host = '';
+  try { host = new URL(url).host.toLowerCase(); } catch { return false; }
+  const mine = new Set(legacyTags().map((d) => d.toLowerCase()));
+  try { const c = canonicalOrigin(); if (c) mine.add(new URL(c).host.toLowerCase()); } catch { /* none set */ }
+  return mine.has(host) || mine.has(host.replace(/^www\./, '')) || mine.has(`www.${host}`);
 }
 
 async function findOriginal(stripe, session) {
@@ -102,11 +117,24 @@ async function findOriginal(stripe, session) {
   const pieceId = md.pieceId;
   // An untagged payment is only ours if it names a piece HERE: by id (an
   // original bought before tagging) or by this site's own Stripe Price ID.
-  const isMatch = (p) => p && ((pieceId && p.id === pieceId) || (p.stripePriceId && priceIds.includes(p.stripePriceId)));
-  const piece = [...(manifest.paintings || []), ...(manifest.sculptures || [])].find(isMatch);
+  // A piece id alone is weak evidence on a Stripe account shared by several
+  // sites (ids like "p1" repeat), so an untagged payment that matches only by
+  // id must also have been started on THIS site: its return address is one of
+  // this site's own origins. A match by Stripe Price ID is strong on its own
+  // (price ids are unique to the account and this listing names it).
+  const byPrice = (p) => p && p.stripePriceId && priceIds.includes(p.stripePriceId);
+  const byId = (p) => p && pieceId && p.id === pieceId;
+  const all = [...(manifest.paintings || []), ...(manifest.sculptures || [])];
+  let piece = all.find(byPrice);
+  if (!piece) {
+    piece = all.find(byId);
+    if (piece && owner === 'untagged' && !startedHere(session)) return { ignored: 'untagged payment with no proof it came from this site', matched: false };
+  }
   if (!piece) return { matched: false };
-  const round = Number.isInteger(Number(md.listing)) && md.listing !== undefined ? Number(md.listing) : (Number(piece.listing) || 0);
-  return { piece, isMatch, round };
+  const isMatch = (p) => p && p.id === piece.id;
+  const current = Number(piece.listing) || 0;
+  const round = md.listing !== undefined && Number.isInteger(Number(md.listing)) ? Number(md.listing) : current;
+  return { piece, isMatch, round, current };
 }
 
 async function refundDuplicate(stripe, session, piece, pi, why) {
@@ -116,6 +144,13 @@ async function refundDuplicate(stripe, session, piece, pi, why) {
       problem: 'A payment came in for a piece that was already sold. It was NOT refunded automatically (no payment id). Refund it in Stripe if it is a second sale.',
     }));
     return { duplicate: true, refunded: false };
+  }
+  // A payment still clearing (bank debit) can't be refunded yet. Mark it; when
+  // it succeeds, that event comes back here and the refund is made then. If
+  // it fails instead, there is nothing to refund.
+  if (pi.status !== 'succeeded') {
+    if ((pi.metadata || {}).original_sale !== 'duplicate_pending') await stripe.paymentIntents.update(pi.id, { metadata: { original_sale: 'duplicate_pending' } });
+    return { duplicate: true, refunded: false, pendingRefund: true };
   }
   // A stable key: however often this runs, Stripe makes one refund.
   await stripe.refunds.create({ payment_intent: pi.id }, { idempotencyKey: `original-duplicate-${pi.id}` });
@@ -129,17 +164,22 @@ async function refundDuplicate(stripe, session, piece, pi, why) {
 
 // One email per key, however many deliveries or instances race to send it.
 async function notifyOnce(key, subject, fields) {
-  if (!(await beginOnce(`mail-${key}`))) return false;
+  const token = await beginOnce(`mail-${key}`);
+  if (!token) return false;
   let sent = false;
   try { sent = await notifyStudio(subject, fields); } finally {
-    if (sent) await finishOnce(`mail-${key}`); else await abandonOnce(`mail-${key}`);
+    if (sent) await finishOnce(`mail-${key}`, token); else await abandonOnce(`mail-${key}`, token);
   }
   return sent;
 }
 
-const setStatus = (isMatch, from, to) => async (m) => {
+// Every listing change checks the listing ROUND as well as the status: a
+// delayed event from an earlier round must never reserve, sell or release
+// the piece as it is listed now.
+const setStatus = (isMatch, from, to, round) => async (m) => {
   const target = [...(m.paintings || []), ...(m.sculptures || [])].find(isMatch);
   if (!target || !from.includes(target.status || 'available')) return null;
+  if ((Number(target.listing) || 0) !== (Number(round) || 0)) return null;
   const mark = (list) => (list || []).map((p) => (p === target ? { ...p, status: to } : p));
   return { ...m, paintings: mark(m.paintings), sculptures: mark(m.sculptures) };
 };
@@ -147,30 +187,53 @@ const setStatus = (isMatch, from, to) => async (m) => {
 export async function markPieceSold(stripe, session, { pending = false } = {}) {
   const found = await findOriginal(stripe, session);
   if (!found.piece) return found;
-  const { piece, isMatch, round } = found;
+  const { piece, isMatch, round, current } = found;
   const pi = await sessionPi(stripe, session);
   const sale = (pi && pi.metadata && pi.metadata.original_sale) || '';
   if (sale === 'refunded_duplicate') return { duplicate: true, already: true };
-
   const payer = pi ? pi.id : `session:${session.id}`;
-  const { won, claim } = await claimSale(piece.id, round, { pi: payer, session: session.id, pending });
+
+  // A payment that has failed for good never reserves (an out-of-order
+  // "completed" after the "failed", or the daily sweep seeing it later).
+  if (pi && TERMINAL_FAILED.includes(pi.status)) {
+    await releaseFailedPayment(stripe, session);
+    return { failed: true };
+  }
+
+  // A payment for a listing round that is over (the piece was relisted
+  // since): it can never touch the current listing. Its own recorded win
+  // stands; anything else is refunded.
+  if (round !== current) {
+    const prior = await saleClaim(piece.id, round);
+    if (prior && prior.pi === payer) return { already: true, staleRound: true };
+    return refundDuplicate(stripe, session, piece, pi, 'That listing had already ended (the piece was sold and listed again since).');
+  }
+
+  // Sold before sale claims existed (no claim, but Sold in this round): only
+  // the historical winner keeps it; any other payment is a duplicate.
+  const { won, claim } = await claimSale(piece.id, round, { pi: payer, session: session.id, pending }, {
+    legacySold: (piece.status || 'available') === 'sold',
+    historicWinner: sale === 'won',
+  });
   if (!won) {
+    if (claim && claim.failed) return { failed: true };
     const why = claim && claim.manual
       ? 'The piece had already been marked Sold (sold in person).'
-      : 'Another buyer\'s payment for the piece came in first.';
+      : claim && claim.legacy ? 'The piece had already been sold.'
+        : 'Another buyer\'s payment for the piece came in first.';
     return refundDuplicate(stripe, session, piece, pi, why);
   }
 
   if (pending) {
     // Hold it while the payment clears; nobody else can buy it meanwhile.
-    await updateManifest(setStatus(isMatch, ['available'], 'reserved'));
+    await updateManifest(setStatus(isMatch, ['available'], 'reserved', round));
     return { reserved: true };
   }
   if (claim.pending) await updateSaleClaim(piece.id, round, payer, { pending: false });
   if (pi && sale !== 'won') await stripe.paymentIntents.update(pi.id, { metadata: { original_sale: 'won' } });
   // Re-read and retry if the admin saved at the same moment: a sale must
   // never be lost to a concurrent write.
-  await updateManifest(setStatus(isMatch, ['available', 'reserved'], 'sold'));
+  await updateManifest(setStatus(isMatch, ['available', 'reserved'], 'sold', round));
 
   // One email per sale, not one per Stripe retry or racing instance.
   if (!(pi && pi.metadata && pi.metadata.original_notified === '1')) {
@@ -200,8 +263,9 @@ export async function releaseFailedPayment(stripe, session) {
   if (!found.piece) return found;
   const pi = await sessionPi(stripe, session);
   const payer = pi ? pi.id : `session:${session.id}`;
-  const released = await releaseSale(found.piece.id, found.round, payer);
-  if (released) await updateManifest(setStatus(found.isMatch, ['reserved'], 'available'));
+  // Remembered as failed for good, so a late "completed" can't re-reserve.
+  const released = await releaseSale(found.piece.id, found.round, payer, { failed: true });
+  if (released) await updateManifest(setStatus(found.isMatch, ['reserved'], 'available', found.round));
   return { released };
 }
 
@@ -239,8 +303,15 @@ export async function sweepSales(stripe, { days = 3, maxPages = 10 } = {}) {
         } else {
           if (pm.original_sale === 'refunded_duplicate') continue;
           if (pm.original_sale === 'won' && pm.original_notified === '1') continue;
-          if (session.payment_status === 'paid') await markPieceSold(stripe, { ...session, payment_intent: pi ? pi.id : session.payment_intent });
-          else if (session.payment_status === 'unpaid') await markPieceSold(stripe, { ...session, payment_intent: pi ? pi.id : session.payment_intent }, { pending: true });
+          // By the PaymentIntent's own state, not just the session's:
+          //   succeeded → sold; processing → reserved while it clears;
+          //   canceled / requires_payment_method → failed for good: released,
+          //   never reserved again. Anything else is left for its webhook.
+          const flat = { ...session, payment_intent: pi ? pi.id : session.payment_intent };
+          const st = pi ? pi.status : (session.payment_status === 'paid' ? 'succeeded' : '');
+          if (st === 'succeeded') await markPieceSold(stripe, flat);
+          else if (TERMINAL_FAILED.includes(st)) await releaseFailedPayment(stripe, flat);
+          else if (st === 'processing') await markPieceSold(stripe, flat, { pending: true });
           else continue;
         }
         out.finished += 1;
@@ -340,13 +411,17 @@ export async function handler(req, res) {
       const obj = event.data.object || {};
       const pi = typeof obj.payment_intent === 'string' ? obj.payment_intent : (obj.payment_intent && obj.payment_intent.id);
       let removed = 0;
+      let gift = null;
       if (pi) {
         const { data } = await stripe.checkout.sessions.list({ payment_intent: pi, limit: 1 });
         const s = data && data[0];
         const md = (s && s.metadata) || {};
         if (s && md.kind === 'download' && isOurs(await ownership(md))) removed = await removePurchaseCopy(s.id);
+        // A gift certificate refunded or disputed after it was (partly)
+        // redeemed: flag it and tell the owner (api/_gift.js reconcileGift).
+        if (s && md.kind === 'gift' && isOurs(await ownership(md))) gift = await reconcileGift(stripe, pi);
       }
-      res.status(200).json({ received: true, downloadCopiesRemoved: removed });
+      res.status(200).json({ received: true, downloadCopiesRemoved: removed, ...(gift ? { giftOverdrawn: gift.overdrawn } : {}) });
       return;
     }
     const checkoutEvents = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed'];
