@@ -17,7 +17,30 @@ test('HTML or script dressed up as a photo is refused', async () => {
 });
 
 test('real JPEG, PNG and WebP photos are accepted', async () => {
-  assert.equal((await send('image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]))).code, 200);
-  assert.equal((await send('image/png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).code, 200);
-  assert.equal((await send('image/webp', Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 0, 0, 0]), Buffer.from('WEBPVP8 ')]))).code, 200);
+  // Real images (the first version of this test sent only each format's
+  // first bytes; uploads are now decoded, second review 2026-12-05).
+  const { default: sharp } = await import('sharp');
+  const img = sharp({ create: { width: 16, height: 12, channels: 3, background: '#468' } });
+  assert.equal((await send('image/jpeg', await img.clone().jpeg().toBuffer())).code, 200);
+  assert.equal((await send('image/png', await img.clone().png().toBuffer())).code, 200);
+  assert.equal((await send('image/webp', await img.clone().webp().toBuffer())).code, 200);
+});
+
+// Second review (2026-12-05): decoded contents, not only the first bytes.
+test('a file with a photo’s first bytes but corrupt contents is refused', async () => {
+  const corrupt = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('garbage that is not a jpeg at all '.repeat(20))]);
+  assert.equal((await send('image/jpeg', corrupt)).code, 400);
+});
+test('an image whose header claims enormous dimensions (a decompression bomb) is refused quickly', async () => {
+  const { default: sharp } = await import('sharp');
+  const bomb = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } }).png().toBuffer();
+  bomb.writeUInt32BE(50000, 16); bomb.writeUInt32BE(50000, 20);
+  const t = Date.now();
+  assert.equal((await send('image/png', bomb)).code, 400);
+  assert.ok(Date.now() - t < 2000, 'refused from the header, without decoding');
+});
+test('a real photo whose bytes don’t match the claimed type is refused', async () => {
+  const { default: sharp } = await import('sharp');
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#123' } }).png().toBuffer();
+  assert.equal((await send('image/jpeg', png)).code, 400);
 });

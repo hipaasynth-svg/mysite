@@ -28,6 +28,28 @@ deployment) has not been run yet.
 Nothing needs migrating by hand: records upgrade in place, and encrypted
 files move to a new key on first read without overwriting.
 
+### Second independent review (2026-12-05)
+- Preview deployments can no longer change the live site's photos, scans,
+  print files or downloads: they work under `preview/` only.
+- Which scan is current is recorded after the upload is checked; replacing
+  a scan can no longer delete another replacement or the only good scan.
+- A failed download attempt no longer uses up one of the buyer's 5.
+- Selling downloads requires the private store (`ALLOW_PUBLIC_DOWNLOADS=1`
+  keeps an existing site's public downloads).
+- Restore is checked in full before anything is written, then committed in a
+  safe order; photos and scans are backed up with `scripts/media-backup.mjs`.
+- Sign-in refuses (instead of counting per server) while its shared records
+  can't be reached.
+- Payments without a listing round never touch a newer listing; earlier
+  winners keep their sale after a relist.
+- Photos are decoded on upload (corrupt files and decompression bombs refused).
+
+### Upgrading from 2.0.0-rc.1
+- If you sell downloads: connect the private store, or set
+  `ALLOW_PUBLIC_DOWNLOADS=1` to keep selling from public storage.
+- Existing scans keep working; the first time you replace a scan, it becomes
+  the recorded current one.
+
 ### Dependencies and uploads (PR 6)
 - Photo uploads are checked by their first bytes: only real JPEG, PNG or
   WebP files are stored.

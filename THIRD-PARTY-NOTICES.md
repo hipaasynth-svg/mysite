@@ -13,13 +13,21 @@ A browser bundle (esbuild, minified) of the `@vercel/blob@2.9.0` client
 (`put`, `uploadPresigned`) and the packages it pulls in, so /admin can upload
 large scans straight to Blob storage.
 
-- `@vercel/blob`: Apache License 2.0, Copyright Vercel, Inc.
-  https://github.com/vercel/storage (full text: https://www.apache.org/licenses/LICENSE-2.0)
-- `bytes`: MIT, Copyright (c) 2012-2014 TJ Holowaychuk, Copyright (c) 2015
-  Jed Watson.
-- `is-buffer`: MIT, Copyright (c) Feross Aboukhadijeh.
-- Other small MIT/ISC helpers bundled by esbuild; their licenses are in the
-  corresponding `node_modules` packages of `@vercel/blob@2.9.0`.
+Verified 2026-12-05 by rebuilding the bundle with esbuild's metafile from
+the locked dependencies (same embedded copyright lines; size within 0.5%).
+The bundle contains:
+
+- `@vercel/blob` 2.9.0: Apache License 2.0, Copyright Vercel, Inc.
+  https://github.com/vercel/storage (full text: https://www.apache.org/licenses/LICENSE-2.0).
+  Its distributed code includes a copy of `bytes` (MIT, Copyright (c)
+  2012-2014 TJ Holowaychuk, Copyright (c) 2015 Jed Watson).
+- `@vercel/oidc` 3.8.10: Apache License 2.0, Copyright Vercel, Inc.
+- `jose` 5.10.0: MIT, Copyright (c) 2018 Filip Skokan.
+- `async-retry` 1.3.3: MIT, Copyright (c) 2021 Vercel, Inc.
+- `retry` 0.13.1: MIT, Copyright (c) 2011 Tim Koschützki, Felix Geisendörfer.
+- `throttleit` 2.1.0: MIT, Copyright (c) Sindre Sorhus and TJ Holowaychuk.
+- `is-buffer` 2.0.5: MIT, Copyright (c) Feross Aboukhadijeh.
+- `is-node-process` 1.2.0: MIT (as declared in its package.json; the package ships no license file or copyright line).
 
 MIT License text (applies to the MIT items above, with their own copyright
 lines):

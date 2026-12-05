@@ -5,14 +5,14 @@ what was found, what is fixed (with the test that proves it), and what still
 stands between this codebase and a commercial release. Each hardening PR
 updates it.
 
-**Final recommendation (2026-12-05, release candidate 2.0.0-rc.1): NO-GO
-until the release gate below passes; GO for a commercial release once it
-does.** Every code-level blocker found (the original audit, and all 23
-findings of the independent review) is fixed with a regression test, and
-269 tests pass. What is left cannot be proven from this environment: the
-behaviour of the real Vercel Blob (public and private), Stripe and Printful
-on a real deployment, plus three owner decisions (private store, firewall
-rule, commercial license terms).
+**Recommendation (2026-12-05, after the second independent review): NO-GO.**
+Every defect both reviews confirmed is fixed on the stacked branches with a
+regression test, and the full suite passes (298 tests). It stays NO-GO
+because the real-environment release gate (end of this document) has not
+been run: there is no mysite Vercel project yet, this sandbox cannot reach
+Vercel Blob, and running the gate needs the owner's accounts (a disposable
+Vercel project, Stripe test keys). The release candidate designation
+(2.0.0-rc.1) stays until the gate passes.
 
 ## Audited baseline
 
@@ -207,6 +207,51 @@ the 5-second read cache means two instances can each accept a guess or two
 past the limit within that window; the 10-second sign-out cache bounds how
 fast "sign out everywhere" reaches other instances.
 
+## Second independent review, 2026-12-05
+
+Reviewed heads: PR 1 15b915a, PR 2 aa5623d, PR 3 020c4bc, PR 4 2df2567, PR 5
+1441ddf, PR 6 4bb3c27. Each confirmed defect was reproduced by a failing test
+first; "verified" marks items that already behaved correctly and now have a
+guarding test. Tests: `review-pr1`, `vault-merge`, `review-pr2`,
+`review-pr3`, `review2-pr4`, `review2-pr4-preview`, `pr5-backup`,
+`pr5-finance`, `pr6-upload`.
+
+| Item | Result |
+|---|---|
+| PR1.1 ETag semantics on real Blob | **Not verified (no access)**: gate step G2. Evidence so far: `@vercel/blob` 2.9.0's own `get()` reads the ETag from the response header |
+| PR1.2 head OK, read 404 / other version | **Fixed**: a 404 after head was read as "nothing saved" (empty record could overwrite). Now retried, then `unavailable`. Version disagreeing on every read: verified refused |
+| PR1.3 ambiguous failures vs absence | Fixed with PR1.2; typed errors (R1.4) cover the rest |
+| PR1.4 conflicts across reload/devices | Verified: kept after save, visible on another device, resolved on one and gone on the other |
+| PR2.1 payments without a listing round | **Fixed**: they were tied to the CURRENT round; now always round 0 (they predate rounds), so never a newer listing |
+| PR2.2 historical winners | **Fixed**: a winner stamped by the old code arriving after a relist was refunded; now kept, no new sale |
+| PR2.3 legacy ownership | Untagged payments need this site's `success_url` (or a listing's Price ID). Migration: none needed; old domains via `PREVIOUS_SITE_DOMAINS`; unproven untagged payments are listed for the owner, never acted on or counted |
+| PR2.4 sweep re-processing | Verified: a second sweep makes no Stripe writes, refunds or emails |
+| PR2.5 refund/dispute during redemption | Verified for both (detected, flagged, owner emailed) |
+| PR2.6 consistency limits | Documented accurately: Stripe and this site's storage are never updated atomically together. Every cross-system step is idempotent (Stripe idempotency keys, Printful `external_id`, durable claims) and reconciled (daily sweep, refund/dispute webhooks, overdrawn-gift alerts). A refund issued in the Stripe Dashboard at the same moment as a redemption is detected afterwards, not prevented |
+| PR3.1/3.2 distributed limiting in outages | **Fixed: fails closed.** While the shared sign-in records can't be read or written, sign-in is refused (503) except from owner addresses this instance already knows; the owner is emailed. Instance memory is no longer used as protection |
+| PR3.3 Vercel Firewall | Checked read-only: the team has no mysite project; codycarlson-art (same team) has no custom firewall rules (default firewall only). Plan availability of rate-limit rules isn't exposed by the API: owner checks the Firewall tab (gate G9). Listed as a recommended setup step, not required, because sign-in protection no longer depends on it |
+| PR3.4 CSP in browsers | Chromium with desktop, iPhone 15 and Pixel 7 emulation: 0 violations on all 7 pages. **Real Mobile Safari and desktop Safari/Firefox not run** (only Chromium is available here): gate G8 |
+| PR3.5 revocation / key rotation on real storage | Simulated across instances and with outages (tests). Real storage: gate G6 |
+| PR3.6 setup accuracy | Required: password 16+, two-step, `STUDIO_DATA_KEY` 32+, `CRON_SECRET`, details, payments, email, a listing, a test purchase, and (when downloads are sold) the private store. Recommended (not required): the firewall rule |
+| PR4.1–4.5 preview isolation | **Fixed (critical)**: previews pruned/migrated/overwrote production scans (old prune deleted every other scan of a piece). Now every write and delete goes through `api/_media.js`: previews write only under `preview/` and may change only their own namespace; maintenance never runs outside production. Test seeds a shared store with production objects, runs every preview operation, asserts each is byte-for-byte unchanged |
+| PR4.6–4.8 current scan | **Fixed**: "newest file" replaced by a durable `master-<piece>` record set only after the upload exists and decodes; pruning keeps the committed scan and anything under an hour old, so racing replacements can't delete each other; nothing pruned without a committed scan |
+| PR4.9 migration collision | **Fixed**: a different, pre-existing private file was deleted; now both kept and reported |
+| PR4.10/4.11 download allowance | **Fixed**: a failed delivery consumed a use; now given back. Count documented as links handed out (authorizations), not completed downloads |
+| PR4.12 private store required | **Fixed**: new download sales refused without it (`ALLOW_PUBLIC_DOWNLOADS=1` for an existing site); setup step required when downloads are offered |
+| PR4.13 signed links | Documented (INSTALL.md): 5-minute links, 5 uses, 30 days; downloaded files can't be revoked |
+| PR4.14 limits | Measured locally: a 108 MP / 42 MB scan's header check 1 ms; print file 5.1 s, +274 MB RSS (well inside a 2 GB function). Downloads never pass through a function (signed link). Real Vercel timing: gate G4 |
+| PR5.1/5.2/5.13 disaster recovery incl. images | **Fixed**: `scripts/media-backup.mjs` backs up and restores photos, scans and print files file by file with checksums (preflight before any write); total-loss test restores records and artwork and checks the bytes |
+| PR5.3/5.4 installation/environment scope | **Fixed**: backups hold only this environment's records; restore refuses another environment or installation (a fresh site may take its own earlier installation's backup unless `INSTALLATION_ID` pins another) |
+| PR5.5–5.8 preflight, authenticity, staged | **Fixed**: begin (version, HMAC signature, env, installation, paths, duplicates, sizes) → stage (checksum + opens with this site's keys via AES-GCM, object, belongs at its path; listings parse) → commit only when all staged; resumable |
+| PR5.9 partial activation | Ordered commit: records, then money state, then settings, then two-step last; create-only; staging never live |
+| PR5.10 consistent backup | **Fixed**: per-file versions re-checked after copying; changed files re-copied until a clean pass |
+| PR5.11 fresh-install restore auth | The owner must sign in and set up two-step (a fresh site requires it); the backup never replaces that two-step state unless named; settings replace needs the password re-typed, previous copy kept |
+| PR5.12 untagged foreign transactions | **Fixed**: counted only with evidence they started here; otherwise listed as unverified |
+| PR6.1/6.2 clean audit | Verified on a clean `npm ci`: 0 vulnerabilities; overrides in place; `@vercel/oidc` and `@vercel/cli-config` load with zod 4.6.7; 298 tests pass |
+| PR6.3 notices vs bundle | **Fixed**: rebuilding the bundle with a metafile showed `@vercel/oidc`, `jose`, `async-retry`, `retry`, `throttleit`, `is-node-process` were missing from the notices; added with their stated licenses |
+| PR6.4–6.6 image validation | **Fixed**: photos are decoded (format must match the claim, ≤60 MP / 20000 px, full decode catches a corrupt body); scans are checked from their header before they can become current (≤300 MP / 40000 px). Tests: corrupt body, decompression-bomb header (refused in < 2 s), mismatched type |
+| PR6.7/6.8 | LICENSE.md unchanged; version stays 2.0.0-rc.1 |
+
 ## Pull requests
 
 | PR | Scope | Status |
@@ -228,6 +273,7 @@ fast "sign out everywhere" reaches other instances.
 | PR 3 (before review) | 206 pass, 0 fail |
 | After review fixes: PR 1 / PR 2 / PR 3 | 177 / 214 / 242 pass, 0 fail (PR 3: 3 consecutive full runs) |
 | PR 4 / PR 5 / PR 6 | 255 / 267 / 269 pass, 0 fail (`npm run check`, PR 6 twice) |
+| After the second review: PR 1 / 2 / 3 / 4 / 5 / 6 | 181 / 222 / 251 / 274 / 295 / 298 pass, 0 fail (PR 6: clean `npm ci`, two runs) |
 
 CI passing is not a security verification: the tests cover the behaviours
 listed, with mocks of Stripe, Printful, email and Blob storage that model
@@ -279,34 +325,38 @@ first. Full list and costs: PR 5.
 
 **Recommendation: NO-GO** until every box above is checked.
 
-## Release gate (what turns NO-GO into GO)
+## Real-environment release gate (NOT RUN)
 
-Run on a **preview deployment** of PR 6's branch (Stripe **test** keys; a
-preview refuses live keys), by the owner or with the owner's access. Each
-step checks something the in-process tests could only simulate.
+Automated tests use stand-ins for Vercel Blob, Stripe, Printful and email.
+None of the steps below has been run: there is no mysite Vercel project, this
+sandbox can't reach Vercel Blob (network policy), and they need the owner's
+accounts. Nothing here may use production data, live Stripe keys, real
+customer addresses or live Printful.
 
-1. **Storage versions (R1.3):** in /admin, change a price and save, then save
-   again from a second browser tab without reloading. Expected: the second
-   save is refused or merged, never a silent overwrite, and no "version
-   couldn't be confirmed" error on a normal save. (If that error appears on
-   every save, Vercel isn't sending ETags; stop and report.)
-2. **Photo upload:** upload one photo and one hi-res scan. Expected: both
-   appear; the browser console shows no Content-Security-Policy errors.
-3. **Test-mode sale:** buy a piece with card 4242 4242 4242 4242. Expected:
-   it turns Sold within a minute; one studio email marked [Preview].
-4. **Download:** buy a download (test mode), open the link 6 times.
-   Expected: 5 downloads, then "used up". With a private store connected:
-   the link stops working after 5 minutes.
-5. **Daily job:** in Vercel → Cron Jobs, run the job once. Expected: 200 and
-   the morning email.
-6. **Backup:** Admin → Backup → Download a backup; open the file and check
-   it lists your records. (Restore is proven on a disposable install in the
-   tests; on a real site it only adds what's missing.)
-7. **Sign-in:** 6 wrong tries from one browser, each with a 6-digit code
-   typed (an empty code box isn't counted): the 6th is paused for 15
-   minutes; a right password and code from your usual device still works.
+**Owner setup (once, no spending beyond Vercel's normal storage use):**
+create a disposable Vercel project `mysite-gate` from the PR 6 branch (Hobby
+or the team's plan), connect TWO new Blob stores (public; private with prefix
+`PRIVATE_BLOB`), set `ADMIN_PASSWORD`, `STUDIO_DATA_KEY`, `CRON_SECRET`,
+`SITE_URL` (the project's URL), Stripe **test** keys, and a Stripe **test**
+webhook to `https://<project>/api/webhook`. Printful: leave unset (prints
+are then refused) or use a Printful sandbox if available. Delete the project
+afterwards.
 
-Owner decisions outstanding (none blocks the gate):
+| # | Check | How | Pass when |
+|---|---|---|---|
+| G1 | Fresh installation | Open `/admin`, sign in, set up two-step, follow the checklist | every required step can be completed as written |
+| G2 | Real Blob reads and conditional writes | Save a price in two tabs without reloading | second save is merged or refused; never "version couldn't be confirmed" on a normal save |
+| G3 | Private upload and signed download | Upload a scan, offer a download, buy it (test card 4242…) | link works ≤5 min, then 403; 5 uses then "used up" |
+| G4 | Hi-res handling | Upload a ~100 MB scan; buy a print in test mode with Printful sandbox (or watch the print-file step in logs) | commit succeeds; print file cut within the function limits |
+| G5 | Payments | Two simultaneous test checkouts of one original; a refund; a delayed (ACH test) payment that fails and one that succeeds; a gift certificate sold and redeemed | one winner, one refund; failed payment releases; gift balance correct |
+| G6 | Auth | Wrong tries from two devices; "sign out everywhere"; rotate `STUDIO_DATA_KEY` per docs/KEYS.md; change the password | limits shared; sessions end on all devices within 10 s; records readable after rotation |
+| G7 | Backup and restore with images | Records backup + `scripts/media-backup.mjs backup`; delete the stores' contents (or new stores); restore media then records | every record and image back; no lockout |
+| G8 | Browsers and CSP | Mobile Safari (iPhone), desktop Safari, Firefox, Chrome: home, piece, gift, admin, checkout | no CSP errors in the console; flows work |
+| G9 | Cron and isolation | Run the cron from Vercel; open a PREVIEW deployment of the same project and upload/prune there | cron 200; production store unchanged by the preview |
+| G10 | Docs and costs | Follow docs/INSTALL.md only; compare Vercel usage after a week | no step missing; costs as stated |
+
+## Owner decisions
+
 - Create the private store after checking Vercel's Blob pricing (D2).
 - Add the Vercel Firewall rate-limit rule if the plan includes it (R3.3).
 - Commercial license terms (LICENSE.md is untouched, as instructed).
