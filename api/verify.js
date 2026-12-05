@@ -17,7 +17,7 @@
 // wrong.
 import { refuseLarge, LIMITS } from './_limits.js';
 import { whoIs, enrolmentSession, matchesAdminPassword, passwordTooShort, MIN_PASSWORD_LENGTH } from './_auth.js';
-import { lockedFor, recordFailure, clearFailures, ipOf, rememberOwnerAddress } from './_lockout.js';
+import { lockedFor, lockReason, recordFailure, clearFailures, ipOf, rememberOwnerAddress } from './_lockout.js';
 import { logHelper, helperForKey, looksLikeHelperKey } from './_helpers.js';
 import { issueSession } from './_session.js';
 import { readState, isEnrolled, checkSecondStep, startEnrolment, finishEnrolment, signOutEverywhere } from './_twofactor.js';
@@ -62,6 +62,10 @@ export default async function handler(req, res) {
   const action = str(body.action, 40) || 'signin';
 
   const locked = await lockedFor(req);
+  if (locked && lockReason() === 'storage') {
+    res.status(503).json({ ok: false, locked: true, error: 'Sign-in is paused for a minute: the site can’t reach its storage to check sign-in attempts. Try again shortly.' });
+    return;
+  }
   if (locked) {
     const minutes = Math.ceil(locked / 60000);
     res.status(429).json({ ok: false, locked: true, minutes, error: `Too many wrong tries. Sign-in is paused for about ${minutes} minutes.` });

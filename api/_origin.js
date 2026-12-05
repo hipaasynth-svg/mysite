@@ -11,7 +11,7 @@
 //     from the Host header, since nothing else is available there.
 // SITE_URL in Vercel overrides js/config.js (e.g. before the domain is set).
 import { siteInfo } from './_config.js';
-import { envName } from './_install.js';
+import { envName, legacyTags } from './_install.js';
 
 const clean = (u) => String(u || '').trim().replace(/\/+$/, '');
 
@@ -36,4 +36,17 @@ export function trustedOrigin(req) {
   const c = canonicalOrigin();
   if (c) return c;
   throw Object.assign(new Error('The site address isn’t set: fill in site.url in js/config.js (or SITE_URL in Vercel) before taking payments.'), { userFacing: true });
+}
+
+// Was this checkout started on this site? Its success_url is one of this
+// site's origins (the current one, or a domain it used before). Evidence of
+// ownership for payments without installation tags (api/_install.js).
+export function startedHere(session) {
+  const url = String((session && session.success_url) || '');
+  if (!url) return false;
+  let host = '';
+  try { host = new URL(url).host.toLowerCase(); } catch { return false; }
+  const mine = new Set(legacyTags().map((d) => d.toLowerCase()));
+  try { const c = canonicalOrigin(); if (c) mine.add(new URL(c).host.toLowerCase()); } catch { /* none set */ }
+  return mine.has(host) || mine.has(host.replace(/^www\./, '')) || mine.has(`www.${host}`);
 }

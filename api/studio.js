@@ -24,11 +24,12 @@ import Stripe from 'stripe';
 import crypto from 'node:crypto';
 import { hasPriceToken, whoIs, matchesAdminPassword } from './_auth.js';
 import { pruneDownloadCopies, migrateMasters } from './_prints.js';
-import { backupIndex, backupFile, restoreFile, keyCheck } from './_backup.js';
+import { backupIndex, backupFile, backupVerify, backupSign, restoreBegin, restoreStage, restoreCommit } from './_backup.js';
 import { HELPER_STUDIO_ACTIONS, listHelpers, addHelper, updateHelper, removeHelper } from './_helpers.js';
 import { readManifest } from './_manifest.js';
 import { pieceEconomics, budgetReport, saveReceipt, readReceipt, setupStatus, setupConfirm, fixWebhook, loadVault, saveVault, connectionStatus, buildAlerts, vaultTotals, vaultKeySource, sendDigest, yearBounds } from './_studio-ops.js';
 import { ownership } from './_install.js';
+import { startedHere } from './_origin.js';
 import { aiComplete, aiSearch } from './_ai.js';
 import { localPlace, siteInfo } from './_config.js';
 import { agentSystem, buildAgentData, summarizeSales, agentPrompt, searchRules, localAdsQuestion, DEFAULT_INSTRUCTIONS, MAX_INSTRUCTIONS } from './_agent.js';
@@ -145,14 +146,21 @@ export default async function handler(req, res) {
     return res.status(200).json({ text, isDefault: false });
   }
   // Backup and restore (api/_backup.js): owner only; restore never overwrites.
-  if (body.action === 'backup-index') return res.status(200).json(await backupIndex());
-  if (body.action === 'backup-file' || body.action === 'restore-file' || body.action === 'restore-check') {
+  if (['backup-index', 'backup-file', 'backup-verify', 'backup-sign', 'restore-begin', 'restore-stage', 'restore-commit'].includes(body.action)) {
     try {
+      if (body.action === 'backup-index') return res.status(200).json(await backupIndex());
       if (body.action === 'backup-file') return res.status(200).json(await backupFile(str(body.path, 200)));
-      if (body.action === 'restore-file') return res.status(200).json(await restoreFile({ path: str(body.path, 200), data: typeof body.data === 'string' ? body.data : '', sha256: str(body.sha256, 64) }));
-      return res.status(200).json(keyCheck(Array.isArray(body.paths) ? body.paths.slice(0, 5000).map((p) => str(p, 200)) : []));
+      const list = (a) => (Array.isArray(a) ? a.slice(0, 5000) : []);
+      if (body.action === 'backup-verify') return res.status(200).json(await backupVerify(list(body.files).map((f) => ({ path: str(f && f.path, 200), etag: str(f && f.etag, 200) }))));
+      if (body.action === 'backup-sign') return res.status(200).json(await backupSign(list(body.files).map((f) => ({ path: str(f && f.path, 200), sha256: str(f && f.sha256, 64), size: Number(f && f.size) || 0 }))));
+      if (body.action === 'restore-begin') return res.status(200).json(await restoreBegin(body.backup && typeof body.backup === 'object' ? body.backup : {}));
+      if (body.action === 'restore-stage') return res.status(200).json(await restoreStage(str(body.restoreId, 40), { path: str(body.path, 200), data: typeof body.data === 'string' ? body.data : '', sha256: str(body.sha256, 64) }));
+      const replace = list(body.replace).map((p) => str(p, 200));
+      const allowReplace = replace.length > 0 && matchesAdminPassword(body.confirmPassword);
+      const mediaHost = body.mediaHost && typeof body.mediaHost === 'object' ? { from: str(body.mediaHost.from, 200), to: str(body.mediaHost.to, 200) } : null;
+      return res.status(200).json(await restoreCommit(str(body.restoreId, 40), { replace, allowReplace, mediaHost }));
     } catch (err) {
-      return res.status(err.userFacing ? 400 : 503).json({ error: String((err && err.message) || err) });
+      return res.status(err.userFacing ? 400 : 503).json({ error: String((err && err.message) || err), problems: err.problems });
     }
   }
   if (body.action === 'setup-status') return res.status(200).json(await setupStatus());
@@ -265,6 +273,7 @@ async function readSales(secret, year) {
   const sales = [];
   let skippedOtherSites = 0;
   let truncated = false;
+  const unverified = [];
   {
     const list = stripe.checkout.sessions.list({
       status: 'complete',
@@ -278,7 +287,15 @@ async function readSales(secret, year) {
       // Only this installation's sales (api/_install.js): a Stripe account
       // shared with another site must not add its sales to this one's income.
       // Untagged sales (Payment Links, sales from before tagging) still count.
-      if (await ownership(md) === 'foreign') { skippedOtherSites += 1; continue; }
+      const owner = await ownership(md);
+      if (owner === 'foreign') { skippedOtherSites += 1; continue; }
+      // An untagged payment counts only with evidence it is this site's (its
+      // checkout started here). Others (a Payment Link, or another site on a
+      // shared account) are listed for the owner, never added to income.
+      if (owner === 'untagged' && !startedHere(s)) {
+        if (s.payment_status === 'paid') unverified.push({ id: s.id, date: new Date(s.created * 1000).toISOString(), total: s.amount_total || 0, link: Boolean(s.payment_link) });
+        continue;
+      }
       if (s.payment_status !== 'paid') continue;
       const pi = s.payment_intent && typeof s.payment_intent === 'object' ? s.payment_intent : null;
       const charge = pi && pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
@@ -308,7 +325,7 @@ async function readSales(secret, year) {
     }
   }
   sales.sort((a, b) => a.date.localeCompare(b.date));
-  return { year, sales, skippedOtherSites, truncated };
+  return { year, sales, skippedOtherSites, truncated, unverified };
 }
 
 // ----------------------------------------------------------------- budget

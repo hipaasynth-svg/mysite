@@ -20,7 +20,7 @@
 import Stripe from 'stripe';
 import { readManifestExact, updateManifest } from './_manifest.js';
 import { ownership, isOurs, legacyTags } from './_install.js';
-import { canonicalOrigin } from './_origin.js';
+import { canonicalOrigin, startedHere } from './_origin.js';
 import { claimSale, saleClaim, updateSaleClaim, releaseSale, beginOnce, finishOnce, abandonOnce } from './_claims.js';
 import { stampGift, reconcileGift } from './_gift.js';
 import { loadConfig, siteInfo } from './_config.js';
@@ -89,16 +89,6 @@ async function sessionPi(stripe, session) {
 
 // Was this checkout started on this site? Its success_url is one of this
 // site's origins (the current one, or a domain it used before).
-function startedHere(session) {
-  const url = String((session && session.success_url) || '');
-  if (!url) return false;
-  let host = '';
-  try { host = new URL(url).host.toLowerCase(); } catch { return false; }
-  const mine = new Set(legacyTags().map((d) => d.toLowerCase()));
-  try { const c = canonicalOrigin(); if (c) mine.add(new URL(c).host.toLowerCase()); } catch { /* none set */ }
-  return mine.has(host) || mine.has(host.replace(/^www\./, '')) || mine.has(`www.${host}`);
-}
-
 async function findOriginal(stripe, session) {
   const md = session.metadata || {};
   const owner = await ownership(md);
@@ -133,7 +123,10 @@ async function findOriginal(stripe, session) {
   if (!piece) return { matched: false };
   const isMatch = (p) => p && p.id === piece.id;
   const current = Number(piece.listing) || 0;
-  const round = md.listing !== undefined && Number.isInteger(Number(md.listing)) ? Number(md.listing) : current;
+  // A payment with no listing round predates rounds (they arrived together
+  // with relisting), so it belongs to round 0: it is NEVER tied to a newer
+  // listing just because the tag is missing.
+  const round = md.listing !== undefined && md.listing !== '' && Number.isInteger(Number(md.listing)) ? Number(md.listing) : 0;
   return { piece, isMatch, round, current };
 }
 
@@ -205,7 +198,9 @@ export async function markPieceSold(stripe, session, { pending = false } = {}) {
   // stands; anything else is refunded.
   if (round !== current) {
     const prior = await saleClaim(piece.id, round);
-    if (prior && prior.pi === payer) return { already: true, staleRound: true };
+    // Its own recorded win (a claim, or the old code's original_sale=won
+    // stamp) stands: never refunded, never a new sale.
+    if ((prior && prior.pi === payer) || sale === 'won') return { already: true, staleRound: true };
     return refundDuplicate(stripe, session, piece, pi, 'That listing had already ended (the piece was sold and listed again since).');
   }
 

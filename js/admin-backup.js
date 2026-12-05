@@ -14,7 +14,7 @@
 
   var box = el('section', 'admin-backup');
   box.appendChild(el('h3', '', 'Backup'));
-  box.appendChild(el('p', 'admin-section-help', 'Download a copy of your records (expenses, bills, settings, helpers, sales records). It stays encrypted: keep it with your STUDIO_DATA_KEY, which is needed to restore it. Photos and scans stay in storage and aren’t in it.'));
+  box.appendChild(el('p', 'admin-section-help', 'Download a copy of your records (expenses, bills, settings, helpers, sales records). It stays encrypted and signed: keep it with your STUDIO_DATA_KEY, which is needed to restore it. Photos and scans are backed up separately (docs/INSTALL.md).'));
   var status = el('p', 'admin-backup-status');
   status.setAttribute('role', 'status');
   var make = el('button', 'btn btn-secondary', 'Download a backup');
@@ -25,24 +25,38 @@
   restoreBtn.type = 'button';
   box.appendChild(make); box.appendChild(restoreBtn); box.appendChild(pick); box.appendChild(status);
 
+  function seq(items, fn) { var i = 0; function next() { if (i >= items.length) return Promise.resolve(); var it = items[i++]; return fn(it, i).then(next); } return next(); }
+
   make.addEventListener('click', function () {
     make.disabled = true;
     status.textContent = 'Making the backup…';
+    var files = [];
     post({ action: 'backup-index' }).then(function (idx) {
-      var files = []; var i = 0;
-      function next() {
-        if (i >= idx.files.length) return Promise.resolve();
-        var f = idx.files[i++];
-        status.textContent = 'Copying ' + i + ' of ' + idx.files.length + '…';
-        return post({ action: 'backup-file', path: f.path }).then(function (d) { files.push(d); return next(); });
-      }
-      return next().then(function () {
-        var data = JSON.stringify({ version: idx.version, createdAt: idx.createdAt, keyTag: idx.keyTag, media: idx.media, files: files });
+      return seq(idx.files, function (f, n) {
+        status.textContent = 'Copying ' + n + ' of ' + idx.files.length + '…';
+        return post({ action: 'backup-file', path: f.path }).then(function (d) { files.push(d); });
+      }).then(function () {
+        // Re-copy anything that changed while copying, until a pass is clean.
+        var round = 0;
+        function check() {
+          return post({ action: 'backup-verify', files: files.map(function (f) { return { path: f.path, etag: f.etag }; }) }).then(function (v) {
+            if (v.consistent) return true;
+            if (++round > 5) return false;
+            files = files.filter(function (f) { return v.removed.indexOf(f.path) < 0 && v.changed.indexOf(f.path) < 0; });
+            return seq(v.changed.concat(v.added), function (p) { return post({ action: 'backup-file', path: p }).then(function (d) { files.push(d); }); }).then(check);
+          });
+        }
+        return check();
+      }).then(function (consistent) {
+        if (!consistent) throw new Error('records kept changing while copying (a busy moment). Try again in a minute.');
+        return post({ action: 'backup-sign', files: files.map(function (f) { return { path: f.path, sha256: f.sha256, size: f.size }; }) });
+      }).then(function (sig) {
+        var data = JSON.stringify({ version: sig.version, installation: sig.installation, env: sig.env, mac: sig.mac, createdAt: idx.createdAt, media: idx.media, files: files });
         var a = el('a');
         a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-        a.download = 'site-backup-' + idx.createdAt.slice(0, 10) + '.json';
+        a.download = 'site-records-backup-' + idx.createdAt.slice(0, 10) + '.json';
         document.body.appendChild(a); a.click(); a.remove();
-        status.textContent = 'Backup downloaded: ' + files.length + ' files. Keep it somewhere safe, with your data key.';
+        status.textContent = 'Records backup downloaded (' + files.length + ' files). Keep it with your data key. Photos and scans: back them up with scripts/media-backup.mjs (docs/INSTALL.md).';
       });
     }).catch(function (err) { status.textContent = 'Backup didn’t finish: ' + err.message; })
       .then(function () { make.disabled = false; });
@@ -52,23 +66,34 @@
   pick.addEventListener('change', function () {
     var file = pick.files && pick.files[0];
     if (!file) return;
-    if (!window.confirm('Restore from ' + file.name + '? Nothing already on the site is overwritten; only missing records are put back.')) { pick.value = ''; return; }
+    if (!window.confirm('Restore from ' + file.name + '? Everything is checked before anything is written, and nothing already on the site is overwritten.')) { pick.value = ''; return; }
+    var b; var id;
     file.text().then(function (text) {
-      var b = JSON.parse(text);
-      if (!b || b.version !== 1 || !Array.isArray(b.files)) throw new Error('That isn’t a backup file from this site.');
-      var counts = { restored: 0, same: 0, 'kept-existing': 0 }; var i = 0;
-      function next() {
-        if (i >= b.files.length) return Promise.resolve();
-        var f = b.files[i++];
-        status.textContent = 'Restoring ' + i + ' of ' + b.files.length + '…';
-        return post({ action: 'restore-file', path: f.path, data: f.data, sha256: f.sha256 }).then(function (r) { counts[r.result] = (counts[r.result] || 0) + 1; return next(); });
-      }
-      return next().then(function () { return post({ action: 'restore-check', paths: b.files.map(function (f) { return f.path; }) }); })
-        .then(function (chk) {
-          status.textContent = 'Restored ' + counts.restored + ', already there ' + counts.same + ', kept the site’s newer copy of ' + counts['kept-existing'] + '.'
-            + (chk.ok ? ' Reload the page to see them.' : ' WARNING: this site’s STUDIO_DATA_KEY isn’t the one the backup was made with, so the restored records can’t be opened. Set the original key in Vercel and Redeploy.');
-        });
-    }).catch(function (err) { status.textContent = 'Restore stopped: ' + err.message; })
+      b = JSON.parse(text);
+      var index = { version: b.version, installation: b.installation, env: b.env, mac: b.mac, files: (b.files || []).map(function (f) { return { path: f.path, sha256: f.sha256, size: f.size }; }) };
+      status.textContent = 'Checking the backup…';
+      return post({ action: 'restore-begin', backup: index });
+    }).then(function (r) {
+      id = r.restoreId;
+      return seq(b.files, function (f, n) {
+        status.textContent = 'Checking file ' + n + ' of ' + b.files.length + '…';
+        return post({ action: 'restore-stage', restoreId: id, path: f.path, data: f.data, sha256: f.sha256 });
+      });
+    }).then(function () {
+      status.textContent = 'Every file checked. Restoring…';
+      return post({ action: 'restore-commit', restoreId: id });
+    }).then(function (r) {
+      var c = {}; r.results.forEach(function (x) { c[x.result] = (c[x.result] || 0) + 1; });
+      var msg = 'Restored ' + (c.restored || 0) + ', already there ' + ((c.same || 0) + (c['done-before'] || 0)) + '.';
+      if (!r.conflicts.length) { status.textContent = msg + ' Reload the page to see them.'; return; }
+      var pw = window.prompt(msg + ' ' + r.conflicts.length + ' record file(s) on the site differ from the backup and were kept. To REPLACE them with the backup (the site’s copies are saved first), type your admin password. Two-step sign-in is never replaced. Cancel to keep the site’s copies.');
+      if (!pw) { status.textContent = msg + ' Kept the site’s copies of ' + r.conflicts.length + '.'; return; }
+      var replace = r.conflicts.filter(function (p) { return !/-twofactor(-preview)?\.bin$/.test(p); });
+      return post({ action: 'restore-commit', restoreId: id, replace: replace, confirmPassword: pw }).then(function (r2) {
+        var n = r2.results.filter(function (x) { return x.result === 'replaced'; }).length;
+        status.textContent = msg + ' Replaced ' + n + ' with the backup’s copies. Reload the page.';
+      });
+    }).catch(function (err) { status.textContent = 'Restore stopped, nothing was written unless stated: ' + err.message; })
       .then(function () { pick.value = ''; });
   });
 
